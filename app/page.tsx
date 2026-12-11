@@ -1,7 +1,9 @@
 import Image from "next/image";
 import Link from "next/link";
 import { Suspense } from "react";
+import { TarjetaAviso } from "@/components/avisos/tarjeta-aviso";
 import { PiePublico } from "@/components/publico/encabezado";
+import { listarAvisosPublicos } from "@/lib/avisos/consultas";
 import { listarCanchas } from "@/lib/turnos/consultas";
 import { DURACION_TURNO_MINUTOS, NOMBRE_CANCHA } from "@/lib/turnos/config";
 import { formatearPrecio } from "@/lib/turnos/horarios";
@@ -28,9 +30,43 @@ export default function HomePage() {
         <Suspense fallback={<div className="mt-8 h-40" />}>
           <TarjetasCanchas />
         </Suspense>
+
+        <Suspense fallback={null}>
+          <UltimosAvisos />
+        </Suspense>
+
+        <nav className="mt-8 flex gap-6 text-sm font-medium">
+          <Link href="/avisos" className="text-royal-600 hover:underline">
+            Avisos
+          </Link>
+          <Link href="/torneos" className="text-royal-600 hover:underline">
+            Torneos
+          </Link>
+        </nav>
       </main>
       <PiePublico />
     </>
+  );
+}
+
+/** Los 3 avisos más recientes; si no hay ninguno, la sección no se muestra. */
+async function UltimosAvisos() {
+  const avisos = await listarAvisosPublicos(3);
+  if (avisos.length === 0) return null;
+  return (
+    <section className="mt-12 w-full max-w-2xl">
+      <div className="mb-4 flex items-end justify-between">
+        <h2 className="font-display text-2xl font-bold text-navy-900">Novedades</h2>
+        <Link href="/avisos" className="text-sm font-medium text-royal-600 hover:underline">
+          Ver todos los avisos →
+        </Link>
+      </div>
+      <div className="space-y-3">
+        {avisos.map((a) => (
+          <TarjetaAviso key={a.id} aviso={a} enlaceTorneo={a.torneo?.publico ? `/torneos/${a.torneo.id}` : undefined} />
+        ))}
+      </div>
+    </section>
   );
 }
 

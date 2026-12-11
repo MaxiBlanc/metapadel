@@ -55,7 +55,7 @@ export function Campo({
 }) {
   return (
     <div className="space-y-1">
-      <label htmlFor={htmlFor} className="text-sm font-medium text-navy-800">
+      <label htmlFor={htmlFor} className="block text-sm font-medium text-navy-800">
         {etiqueta}
       </label>
       {children}

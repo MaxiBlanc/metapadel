@@ -33,6 +33,11 @@ import {
 } from "./horarios";
 import type { DatosCliente } from "./validacion";
 
+/** El ingreso que generó el sistema al reservar el turno (no los movimientos cargados a mano). */
+function ingresoAutomaticoDe(turnoId: number) {
+  return and(eq(movimientosFinancieros.turnoId, turnoId), eq(movimientosFinancieros.automatico, true));
+}
+
 export type ResumenTurno = {
   id: number;
   cancha: string;
@@ -191,6 +196,7 @@ export async function reservarTurno(input: {
     // Ingreso automático por el valor del turno (no se cobra online: queda registrado).
     await tx.insert(movimientosFinancieros).values({
       tipo: "ingreso",
+      automatico: true,
       monto: cancha.precioTurno,
       descripcion: descripcionIngresoTurno(
         cancha.tipoCancha,
@@ -255,7 +261,7 @@ export async function modificarTurno(
           input.cliente.nombre,
         ),
       })
-      .where(eq(movimientosFinancieros.turnoId, turnoId));
+      .where(ingresoAutomaticoDe(turnoId));
   });
 }
 
@@ -290,7 +296,7 @@ export async function cancelarTurno(turnoId: number): Promise<{ tardia: boolean 
     const [ingreso] = await tx
       .select()
       .from(movimientosFinancieros)
-      .where(eq(movimientosFinancieros.turnoId, turnoId));
+      .where(ingresoAutomaticoDe(turnoId));
 
     if (ingreso) {
       if (tardia) {

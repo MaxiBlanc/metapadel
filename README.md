@@ -57,7 +57,8 @@ Es un trabajo práctico universitario: el objetivo es un código simple, legible
    npm run db:seed      # crea las 2 canchas y el admin de prueba
    ```
 
-   El seed muestra por consola el email y la contraseña del admin (una sola vez).
+   El seed muestra por consola el email y la contraseña del admin (una sola vez). Si la
+   perdés, `npm run admin:nueva-clave` genera una nueva y la muestra por consola.
 
 4. **Levantar el servidor de desarrollo**
 
@@ -81,6 +82,7 @@ Es un trabajo práctico universitario: el objetivo es un código simple, legible
 | `npm run db:migrate`  | Aplica las migraciones pendientes en la base.                   |
 | `npm run db:seed`     | Carga las canchas y el admin de prueba.                         |
 | `npm run db:studio`   | Abre Drizzle Studio para ver la base desde el navegador.        |
+| `npm run admin:nueva-clave` | Genera una contraseña nueva para el admin y la muestra por consola (si se perdió). |
 
 ---
 
@@ -88,9 +90,10 @@ Es un trabajo práctico universitario: el objetivo es un código simple, legible
 
 ```
 app/
-  page.tsx                      Inicio público (/): las dos canchas y sus precios
+  page.tsx                      Inicio público (/): canchas, precios y últimas novedades
   reservar/page.tsx             Disponibilidad y reserva de turnos (/reservar)
   torneos/...                   Torneos publicados: fixture y resultados (/torneos)
+  avisos/page.tsx               Novedades del complejo (/avisos)
   admin/
     login/page.tsx              Login del administrador (/admin/login)
     api/horarios/route.ts       Horarios libres de una cancha y fecha (lo usa el panel)
@@ -100,11 +103,14 @@ app/
     (panel)/turnos/...          Agenda de turnos, cargar y modificar turnos
     (panel)/bloqueos/...        Bloqueos de horario
     (panel)/torneos/...         Torneos: inscripción, fixture, publicación y resultados
+    (panel)/finanzas/...        Ingresos, egresos y balances
+    (panel)/avisos/...          Publicar, editar y eliminar avisos
 components/
   ui.tsx                        Botones, campos y avisos con la paleta del logo
   publico/                      Encabezado y formulario de reserva públicos
   admin/                        Formularios y botones del panel
   torneos/                      Vista del fixture y etiqueta de estado del torneo
+  avisos/                       Tarjeta de un aviso (la usan el panel y la página pública)
 lib/
   db/
     schema.ts                   Definición de todas las tablas
@@ -126,6 +132,8 @@ lib/
     servicio.ts                 Crear, modificar y eliminar bloqueos
     acciones.ts                 Acciones del panel sobre bloqueos
   torneos/                      Torneos: fixture, consultas, operaciones y acciones
+  finanzas/                     Movimientos, balances y formato de montos
+  avisos/                       Avisos: validación, consultas, operaciones y acciones
   errores.ts                    Errores de reglas de negocio con mensaje para el usuario
 drizzle/                        Migraciones SQL generadas
 proxy.ts                        Protege todas las rutas /admin/*
@@ -133,7 +141,7 @@ public/logo.png                 Logo de Meta Padel
 ```
 
 > **Cómo está organizado el código:** las páginas (`app/`) solo muestran datos y
-> formularios; las reglas del negocio están en `lib/turnos`, `lib/bloqueos` y `lib/torneos`. Así, por
+> formularios; las reglas del negocio están en `lib/turnos`, `lib/bloqueos`, `lib/torneos`, `lib/finanzas` y `lib/avisos`. Así, por
 > ejemplo, la reserva pública y la carga manual del admin usan exactamente la misma
 > función (`reservarTurno`) y las mismas validaciones.
 
@@ -497,6 +505,86 @@ transacción y control de superposición).
   partido sin horario programado después, publicación, empate, desempate de clasificados
   elegido por el admin, final, campeón en la página pública y horarios ocupados en
   `/reservar`.
+- `npm run build`, `npm run typecheck` y `npm run lint` sin errores.
+- Los datos de prueba se borraron de la base al terminar.
+
+**Estado:** ✅ terminada.
+
+
+---
+
+### Etapa 3 — Finanzas y avisos (CU6 y CU7)
+
+#### Finanzas (`/admin/finanzas`)
+
+- **Balance bien visible arriba:** balance total histórico (ingresos − egresos), con el
+  total de ingresos y de egresos. El balance no se guarda en ningún lado: se calcula
+  siempre sumando los movimientos, así que al registrar, editar o eliminar uno queda
+  recalculado solo.
+- **Filtro por mes:** el listado muestra por defecto el mes actual, con el balance de ese
+  mes. Se puede elegir otro mes o "Ver todos".
+- **Listado de movimientos:** del más nuevo al más viejo, con fecha, descripción, monto
+  (verde los ingresos, rojo los egresos) y el turno asociado si lo tiene. Los ingresos
+  que genera el sistema al reservar un turno se marcan como **Automático (turno)**.
+- **Registrar movimiento:** tipo (ingreso o egreso), monto, descripción obligatoria y,
+  opcionalmente, un turno asociado (se ofrecen los turnos de los últimos y próximos 60
+  días).
+- **Validaciones:** el monto tiene que ser un número mayor a 0 (se acepta coma o punto
+  para los centavos, ej. `15000,50`); si es 0, negativo o no es un número, no se guarda y
+  se muestra el mensaje. Sin descripción tampoco se guarda.
+- **Editar:** mismos campos y mismas validaciones.
+- **Eliminar:** pide confirmación y borra el movimiento de la base (borrado físico, no hace
+  falta historial de movimientos eliminados).
+
+**Ingresos automáticos de los turnos:** se pueden editar (monto y descripción) y eliminar
+como los demás, pero el formulario avisa que si después se modifica o se cancela el turno,
+el sistema lo vuelve a actualizar. Su tipo y su turno no se pueden cambiar, porque siguen
+siendo "el ingreso de ese turno".
+
+Para que esto funcione bien se agregó la columna `automatico` a los movimientos (migración
+`drizzle/0003_movimientos_automatico.sql`). Al modificar o cancelar un turno, el sistema
+solo toca el ingreso automático: un egreso cargado a mano y asociado al mismo turno (por
+ejemplo, "alquiler de paletas para ese turno") no se modifica ni se borra.
+
+#### Avisos (`/admin/avisos` y `/avisos`)
+
+- **Panel:** listado de todos los avisos, del más nuevo al más viejo, con un formulario
+  para publicar uno nuevo (título + texto libre), y botones para editar y eliminar (con
+  confirmación). Editar no cambia la fecha de publicación.
+- **Avisos de torneos:** los que se crean solos al publicar un torneo (Etapa 2) aparecen en
+  el mismo listado con la etiqueta **Torneo** y un enlace al torneo. Se editan y eliminan
+  igual que los demás.
+- **Página pública `/avisos`:** todos los avisos, del más reciente al más viejo. Los de
+  torneos tienen el enlace al fixture. Se agregó "Avisos" en el encabezado público.
+- **Inicio:** se muestran las 3 novedades más recientes con el enlace "Ver todos los
+  avisos" (si no hay avisos, la sección no aparece).
+
+También se sumaron accesos a Finanzas (con el balance del mes) y a Avisos en el inicio del
+panel, y las secciones en el menú.
+
+#### Decisiones tomadas
+
+- La fecha de un movimiento es la del momento en que se registra (el formulario no pide
+  fecha, como indica el caso de uso); el filtro por mes usa esa fecha, en hora de Argentina.
+- Al editar un movimiento cargado a mano se puede cambiar todo, incluido el tipo y el turno.
+
+#### Verificación realizada
+
+- Prueba automática contra la base real (31 comprobaciones), entre ellas:
+  - Montos rechazados (`0`, `-50`, `abc`, vacío, más de 2 decimales) y aceptados
+    (`1500`, `1500,5`, `$ 2000.25`); descripción y tipo obligatorios.
+  - Balance recalculado al crear, editar y eliminar; filtro por mes.
+  - Ingreso automático: editable en monto y descripción, con tipo y turno fijos; al
+    modificar y cancelar el turno, un egreso manual asociado al mismo turno no se toca.
+  - Avisos: validación, orden del más nuevo al más viejo, editar sin cambiar la fecha,
+    eliminar.
+- Prueba en el navegador:
+  - Finanzas: ingreso automático de una reserva en el listado, rechazo de monto negativo,
+    de monto 0 y de descripción vacía, registro de un egreso asociado a un turno, edición
+    del ingreso automático (con su aviso y el tipo y el turno bloqueados) y eliminación con
+    confirmación; el balance total y el del mes se recalcularon en cada paso.
+  - Avisos: validación de campos vacíos, publicar, editar y eliminar con confirmación;
+    los avisos en el inicio y en `/avisos`, del más nuevo al más viejo.
 - `npm run build`, `npm run typecheck` y `npm run lint` sin errores.
 - Los datos de prueba se borraron de la base al terminar.
 

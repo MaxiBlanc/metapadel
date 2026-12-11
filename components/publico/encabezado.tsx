@@ -13,6 +13,9 @@ export function EncabezadoPublico() {
           </div>
         </Link>
         <nav className="flex items-center gap-4">
+          <Link href="/avisos" className="text-sm font-medium text-navy-800 hover:text-royal-600">
+            Avisos
+          </Link>
           <Link href="/torneos" className="text-sm font-medium text-navy-800 hover:text-royal-600">
             Torneos
           </Link>

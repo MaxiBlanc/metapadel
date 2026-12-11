@@ -4,6 +4,9 @@ import Link from "next/link";
 import { Tarjeta, Titulo } from "@/components/ui";
 import { db } from "@/lib/db";
 import { turnos } from "@/lib/db/schema";
+import { listarAvisosAdmin } from "@/lib/avisos/consultas";
+import { obtenerBalance } from "@/lib/finanzas/consultas";
+import { formatearMonto, mesActual, nombreMes } from "@/lib/finanzas/formato";
 import { listarBloqueosDesde } from "@/lib/turnos/consultas";
 import { fechaLarga, hoy } from "@/lib/turnos/horarios";
 
@@ -13,12 +16,15 @@ export const instant = false;
 export default async function AdminHomePage() {
   await io(); // la página depende de la fecha actual: se arma en cada pedido
   const hoyStr = hoy();
-  const [[{ turnosHoy }], bloqueos] = await Promise.all([
+  const mes = mesActual();
+  const [[{ turnosHoy }], bloqueos, balanceMes, avisos] = await Promise.all([
     db
       .select({ turnosHoy: count() })
       .from(turnos)
       .where(and(eq(turnos.fechaTurno, hoyStr), eq(turnos.estado, true))),
     listarBloqueosDesde(hoyStr),
+    obtenerBalance(mes),
+    listarAvisosAdmin(),
   ]);
 
   return (
@@ -38,6 +44,18 @@ export default async function AdminHomePage() {
           titulo="Bloqueos"
           dato={`${bloqueos.length} ${bloqueos.length === 1 ? "bloqueo próximo" : "bloqueos próximos"}`}
           descripcion="Bloquear horarios para clases u otros usos."
+        />
+        <Acceso
+          href="/admin/finanzas"
+          titulo="Finanzas"
+          dato={`${formatearMonto(balanceMes.balance)} de balance`}
+          descripcion={`Ingresos y egresos de ${nombreMes(mes).toLowerCase()}. Registrar gastos y ver balances.`}
+        />
+        <Acceso
+          href="/admin/avisos"
+          titulo="Avisos"
+          dato={`${avisos.length} ${avisos.length === 1 ? "aviso publicado" : "avisos publicados"}`}
+          descripcion="Publicar novedades para los clientes en la página."
         />
       </div>
     </div>

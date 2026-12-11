@@ -319,6 +319,11 @@ export const movimientosFinancieros = pgTable(
     descripcion: text("descripcion").notNull(),
     turnoId: integer("turno_id").references(() => turnos.id, { onDelete: "set null" }),
     fecha: timestamp("fecha", { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * true = ingreso generado por el sistema al reservar el turno. Solo estos se
+     * recalculan al modificar o cancelar el turno; los cargados a mano no se tocan.
+     */
+    automatico: boolean("automatico").notNull().default(false),
   },
   (t) => [
     index("movimientos_fecha_idx").on(t.fecha),
