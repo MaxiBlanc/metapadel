@@ -8,6 +8,12 @@ export type ErroresCliente = Partial<Record<keyof DatosCliente, string>>;
 
 const REGEX_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Teléfono con 8 a 15 dígitos; se permiten espacios, guiones, paréntesis y "+". */
+export function telefonoValido(telefono: string): boolean {
+  const digitos = telefono.replace(/\D/g, "");
+  return /^[\d\s()+-]+$/.test(telefono) && digitos.length >= 8 && digitos.length <= 15;
+}
+
 export function leerTexto(formData: FormData, campo: string): string {
   return String(formData.get(campo) ?? "").trim();
 }
@@ -23,9 +29,8 @@ export function validarCliente(formData: FormData):
   if (!nombre) errores.nombre = "Ingresá el nombre y apellido.";
   else if (nombre.length < 3) errores.nombre = "El nombre es demasiado corto.";
 
-  const digitos = telefono.replace(/\D/g, "");
   if (!telefono) errores.telefono = "Ingresá un teléfono.";
-  else if (!/^[\d\s()+-]+$/.test(telefono) || digitos.length < 8 || digitos.length > 15)
+  else if (!telefonoValido(telefono))
     errores.telefono = "Ingresá un teléfono válido (solo números, con código de área).";
 
   if (!gmail) errores.gmail = "Ingresá un gmail.";

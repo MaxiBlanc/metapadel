@@ -12,12 +12,17 @@ export function EncabezadoPublico() {
             <p className="text-xs tracking-[0.2em] text-royal-600">HERRERA · ENTRE RÍOS</p>
           </div>
         </Link>
-        <Link
-          href="/reservar"
-          className="rounded-lg bg-navy-800 px-4 py-2 text-sm font-medium text-white transition hover:bg-navy-900"
-        >
-          Reservar turno
-        </Link>
+        <nav className="flex items-center gap-4">
+          <Link href="/torneos" className="text-sm font-medium text-navy-800 hover:text-royal-600">
+            Torneos
+          </Link>
+          <Link
+            href="/reservar"
+            className="rounded-lg bg-navy-800 px-4 py-2 text-sm font-medium text-white transition hover:bg-navy-900"
+          >
+            Reservar turno
+          </Link>
+        </nav>
       </div>
     </header>
   );

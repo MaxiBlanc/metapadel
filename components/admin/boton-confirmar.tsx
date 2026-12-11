@@ -16,7 +16,8 @@ export function BotonConfirmar({
   variante = "peligro",
 }: {
   accion: Accion;
-  confirmacion: string;
+  /** Texto de la ventana de confirmación. Si no se pasa, se ejecuta sin preguntar. */
+  confirmacion?: string;
   children: React.ReactNode;
   variante?: VarianteBoton;
 }) {
@@ -26,7 +27,7 @@ export function BotonConfirmar({
     <form
       action={ejecutar}
       onSubmit={(e) => {
-        if (!window.confirm(confirmacion)) e.preventDefault();
+        if (confirmacion && !window.confirm(confirmacion)) e.preventDefault();
       }}
     >
       <Boton type="submit" variante={variante} chico disabled={enviando}>

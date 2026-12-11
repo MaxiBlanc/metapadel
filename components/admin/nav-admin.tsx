@@ -7,6 +7,7 @@ const secciones = [
   { href: "/admin", nombre: "Inicio" },
   { href: "/admin/turnos", nombre: "Turnos" },
   { href: "/admin/bloqueos", nombre: "Bloqueos" },
+  { href: "/admin/torneos", nombre: "Torneos" },
 ];
 
 export function NavAdmin() {

@@ -40,12 +40,16 @@ export const ESTADOS_TORNEO = [
 export const ESTADOS_INSCRIPCION = ["pendiente", "aceptada", "rechazada"] as const;
 export const TIPOS_MOVIMIENTO = ["ingreso", "egreso"] as const;
 export const TIPOS_NOTIFICACION = ["nueva_reserva", "recordatorio"] as const;
+export const FORMATOS_TORNEO = ["eliminacion_directa", "grupos_eliminacion"] as const;
+export const FASES_PARTIDO = ["grupos", "eliminacion"] as const;
 
 export type TipoCancha = (typeof TIPOS_CANCHA)[number];
 export type EstadoTorneo = (typeof ESTADOS_TORNEO)[number];
 export type EstadoInscripcion = (typeof ESTADOS_INSCRIPCION)[number];
 export type TipoMovimiento = (typeof TIPOS_MOVIMIENTO)[number];
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];
+export type FormatoTorneo = (typeof FORMATOS_TORNEO)[number];
+export type FasePartido = (typeof FASES_PARTIDO)[number];
 
 /** Arma "columna IN ('a', 'b', ...)" para usar dentro de un CHECK. */
 const enLista = (columna: AnyPgColumn, valores: readonly string[]) =>
@@ -173,14 +177,22 @@ export const torneos = pgTable(
       .notNull()
       .references(() => canchas.id, { onDelete: "restrict" }),
     /** null hasta que el admin lo defina */
-    formato: text("formato"),
+    formato: text("formato").$type<FormatoTorneo>(),
     cantidadEquiposPrevista: integer("cantidad_equipos_prevista").notNull(),
     estado: text("estado").$type<EstadoTorneo>().notNull().default("inscripcion_abierta"),
+    /** Solo para el formato 'grupos_eliminacion': cantidad de grupos. */
+    cantidadGrupos: integer("cantidad_grupos"),
+    /** Solo para el formato 'grupos_eliminacion': cuántos pasan de cada grupo. */
+    clasificadosPorGrupo: integer("clasificados_por_grupo"),
   },
   (t) => [
     index("torneos_fecha_idx").on(t.fechaTorneo),
     check("torneos_estado_check", enLista(t.estado, ESTADOS_TORNEO)),
     check("torneos_cantidad_check", sql`${t.cantidadEquiposPrevista} >= 2`),
+    check(
+      "torneos_formato_check",
+      sql`${t.formato} is null or ${enLista(t.formato, FORMATOS_TORNEO)}`,
+    ),
   ],
 );
 
@@ -248,24 +260,51 @@ export const partidos = pgTable(
     torneoId: integer("torneo_id")
       .notNull()
       .references(() => torneos.id, { onDelete: "cascade" }),
-    equipo1Id: integer("equipo1_id")
-      .notNull()
-      .references(() => equipos.id, { onDelete: "restrict" }),
-    equipo2Id: integer("equipo2_id")
-      .notNull()
-      .references(() => equipos.id, { onDelete: "restrict" }),
+    /** Número de partido dentro del torneo (1, 2, 3...): también es el orden en que se juega. */
+    numero: integer("numero").notNull(),
+    fase: text("fase").$type<FasePartido>().notNull(),
+    /** Letra del grupo ("A", "B"...), solo en la fase de grupos. */
+    grupo: text("grupo"),
+    /** Ronda de la eliminación (1 = primera ronda) y posición dentro de esa ronda. */
+    ronda: integer("ronda"),
+    posicion: integer("posicion"),
+    // Los equipos pueden ser null en rondas que todavía no se jugaron (ej. "Semifinal 1").
+    equipo1Id: integer("equipo1_id").references(() => equipos.id, { onDelete: "restrict" }),
+    equipo2Id: integer("equipo2_id").references(() => equipos.id, { onDelete: "restrict" }),
     fechaPartido: date("fecha_partido"),
     horaPartido: time("hora_partido"),
     resultado: text("resultado"),
+    /** Ganador, lo marca el admin al cargar el resultado (null si aún no se jugó o si fue empate). */
+    ganadorId: integer("ganador_id").references(() => equipos.id, { onDelete: "restrict" }),
+    /** Solo en grupos de fútbol: el partido terminó empatado. */
+    empate: boolean("empate").notNull().default(false),
     bloqueoId: integer("bloqueo_id").references((): AnyPgColumn => bloqueos.id, {
       onDelete: "set null",
     }),
   },
   (t) => [
     index("partidos_torneo_idx").on(t.torneoId),
+    uniqueIndex("partidos_torneo_numero_idx").on(t.torneoId, t.numero),
     check("partidos_equipos_distintos_check", sql`${t.equipo1Id} <> ${t.equipo2Id}`),
+    check("partidos_fase_check", enLista(t.fase, FASES_PARTIDO)),
   ],
 );
+
+// ---------------------------------------------------------------------------
+// Avisos (novedades publicadas para el público; ej. un torneo publicado)
+// ---------------------------------------------------------------------------
+
+export const avisos = pgTable("avisos", {
+  id: serial("id").primaryKey(),
+  titulo: text("titulo").notNull(),
+  descripcion: text("descripcion").notNull(),
+  /** Torneo al que se refiere el aviso (null si es un aviso general). */
+  torneoId: integer("torneo_id")
+    .unique()
+    .references(() => torneos.id, { onDelete: "cascade" }),
+  fechaPublicacion: timestamp("fecha_publicacion", { withTimezone: true }).notNull().defaultNow(),
+  activo: boolean("activo").notNull().default(true),
+});
 
 // ---------------------------------------------------------------------------
 // Movimientos financieros

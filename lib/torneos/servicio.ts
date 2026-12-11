@@ -1,0 +1,536 @@
+/**
+ * Operaciones de torneos (CU10): crear, inscribir, evaluar, definir formato, generar y
+ * programar el fixture, publicar y cargar resultados.
+ *
+ * Cada operación corre en una transacción y empieza bloqueando la fila del torneo
+ * (SELECT ... FOR UPDATE), así dos acciones simultáneas sobre el mismo torneo no se pisan.
+ */
+import "server-only";
+import { and, asc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { enTransaccion, type Tx } from "@/lib/db";
+import {
+  avisos,
+  bloqueos,
+  canchas,
+  equipos,
+  type EstadoTorneo,
+  type FormatoTorneo,
+  inscripciones,
+  jugadores,
+  partidos,
+  torneos,
+} from "@/lib/db/schema";
+import { ErrorDeNegocio } from "@/lib/errores";
+import { NOMBRE_CANCHA } from "@/lib/turnos/config";
+import { buscarFranja, esFechaValida, fechaCorta, fechaLarga, yaPaso } from "@/lib/turnos/horarios";
+import { bloquearCancha, buscarConflicto } from "@/lib/turnos/servicio";
+import { ESTADOS_ANTES_DEL_FIXTURE, NOMBRE_ESTADO_TORNEO } from "./config";
+import {
+  armarCuadro,
+  type ConfigFormato,
+  etiquetasDePartidos,
+  planificarFixture,
+  semillasDesdeGrupos,
+  siguienteUbicacion,
+  validarConfig,
+} from "./fixture";
+import type { DatosEquipo, DatosTorneo } from "./validacion";
+
+type Torneo = typeof torneos.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+async function torneoBloqueado(tx: Tx, id: number): Promise<Torneo> {
+  const [torneo] = await tx.select().from(torneos).where(eq(torneos.id, id)).for("update");
+  if (!torneo) throw new ErrorDeNegocio("El torneo no existe.");
+  return torneo;
+}
+
+function exigirEstado(torneo: Torneo, permitidos: EstadoTorneo[], accion: string) {
+  if (!permitidos.includes(torneo.estado)) {
+    throw new ErrorDeNegocio(
+      `No se puede ${accion}: el torneo está en estado "${NOMBRE_ESTADO_TORNEO[torneo.estado]}".`,
+    );
+  }
+}
+
+async function idsAceptados(tx: Tx, torneoId: number): Promise<number[]> {
+  const filas = await tx
+    .select({ equipoId: inscripciones.equipoId })
+    .from(inscripciones)
+    .where(and(eq(inscripciones.torneoId, torneoId), eq(inscripciones.estado, "aceptada")))
+    .orderBy(asc(inscripciones.id));
+  return filas.map((f) => f.equipoId);
+}
+
+async function cantidadPendientes(tx: Tx, torneoId: number): Promise<number> {
+  const filas = await tx
+    .select({ id: inscripciones.id })
+    .from(inscripciones)
+    .where(and(eq(inscripciones.torneoId, torneoId), eq(inscripciones.estado, "pendiente")));
+  return filas.length;
+}
+
+/**
+ * Recalcula el motivo de los bloqueos de los partidos del torneo:
+ * "Torneo: <nombre> - <equipo1> vs <equipo2>", o "Torneo: <nombre> - Semifinal 1" si
+ * todavía no se conocen los equipos. Se llama cada vez que cambian los equipos de un partido.
+ */
+async function actualizarMotivos(tx: Tx, torneo: Torneo) {
+  const lista = await tx.select().from(partidos).where(eq(partidos.torneoId, torneo.id));
+  const ids = [...new Set(lista.flatMap((p) => [p.equipo1Id, p.equipo2Id]).filter((x) => x !== null))];
+  const nombres = new Map(
+    ids.length
+      ? (await tx.select({ id: equipos.id, nombre: equipos.nombreEquipo }).from(equipos).where(inArray(equipos.id, ids))).map(
+          (e) => [e.id, e.nombre] as const,
+        )
+      : [],
+  );
+  const etiquetas = etiquetasDePartidos(lista);
+  for (const p of lista) {
+    if (p.bloqueoId === null) continue;
+    const motivo = `Torneo: ${torneo.nombreTorneo} - ${
+      p.equipo1Id !== null && p.equipo2Id !== null
+        ? `${nombres.get(p.equipo1Id)} vs ${nombres.get(p.equipo2Id)}`
+        : etiquetas.get(p.id)
+    }`;
+    await tx.update(bloqueos).set({ motivo }).where(eq(bloqueos.id, p.bloqueoId));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 1. Crear y editar el torneo
+// ---------------------------------------------------------------------------
+
+async function verificarCancha(tx: Tx, canchaId: number) {
+  const [cancha] = await tx.select({ id: canchas.id }).from(canchas).where(eq(canchas.id, canchaId));
+  if (!cancha) throw new ErrorDeNegocio("La cancha elegida no existe.");
+}
+
+export async function crearTorneo(datos: DatosTorneo): Promise<number> {
+  return enTransaccion(async (tx) => {
+    await verificarCancha(tx, datos.canchaId);
+    const [torneo] = await tx
+      .insert(torneos)
+      .values({
+        nombreTorneo: datos.nombre,
+        fechaTorneo: datos.fecha,
+        canchaId: datos.canchaId,
+        cantidadEquiposPrevista: datos.cantidadPrevista,
+        estado: "inscripcion_abierta",
+        formato: null,
+      })
+      .returning({ id: torneos.id });
+    return torneo.id;
+  });
+}
+
+/** Editar los datos (incluye "reprogramar" la cantidad prevista). Solo antes del fixture. */
+export async function editarTorneo(id: number, datos: DatosTorneo) {
+  await enTransaccion(async (tx) => {
+    const torneo = await torneoBloqueado(tx, id);
+    exigirEstado(torneo, ESTADOS_ANTES_DEL_FIXTURE, "editar el torneo");
+    await verificarCancha(tx, datos.canchaId);
+    await tx
+      .update(torneos)
+      .set({
+        nombreTorneo: datos.nombre,
+        fechaTorneo: datos.fecha,
+        canchaId: datos.canchaId,
+        cantidadEquiposPrevista: datos.cantidadPrevista,
+      })
+      .where(eq(torneos.id, id));
+  });
+}
+
+/** Cambiar solo la cantidad de equipos prevista (opción del aviso "faltan equipos"). */
+export async function reprogramarCantidad(id: number, cantidad: number) {
+  if (!Number.isInteger(cantidad) || cantidad < 2) {
+    throw new ErrorDeNegocio("La cantidad prevista tiene que ser un número mayor o igual a 2.");
+  }
+  await enTransaccion(async (tx) => {
+    const torneo = await torneoBloqueado(tx, id);
+    exigirEstado(torneo, ESTADOS_ANTES_DEL_FIXTURE, "cambiar la cantidad prevista");
+    await tx.update(torneos).set({ cantidadEquiposPrevista: cantidad }).where(eq(torneos.id, id));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 2. Inscribir equipos
+// ---------------------------------------------------------------------------
+
+export async function inscribirEquipo(torneoId: number, datos: DatosEquipo) {
+  await enTransaccion(async (tx) => {
+    const torneo = await torneoBloqueado(tx, torneoId);
+    exigirEstado(torneo, ["inscripcion_abierta"], "inscribir equipos");
+
+    // Un jugador no puede estar en dos equipos del mismo torneo (salvo que lo hayan rechazado).
+    const enOtroEquipo = await tx
+      .select({ dni: jugadores.dni, equipo: equipos.nombreEquipo })
+      .from(jugadores)
+      .innerJoin(equipos, eq(equipos.id, jugadores.equipoId))
+      .innerJoin(inscripciones, eq(inscripciones.equipoId, equipos.id))
+      .where(
+        and(
+          eq(inscripciones.torneoId, torneoId),
+          ne(inscripciones.estado, "rechazada"),
+          inArray(jugadores.dni, datos.jugadores.map((j) => j.dni)),
+        ),
+      );
+    if (enOtroEquipo.length > 0) {
+      const { dni, equipo } = enOtroEquipo[0];
+      throw new ErrorDeNegocio(`El jugador con DNI ${dni} ya está inscripto en este torneo con el equipo "${equipo}".`);
+    }
+
+    const [equipo] = await tx
+      .insert(equipos)
+      .values({ nombreEquipo: datos.nombre, telefono: datos.telefono, categoria: datos.categoria })
+      .returning({ id: equipos.id });
+    await tx.insert(jugadores).values(datos.jugadores.map((j) => ({ ...j, equipoId: equipo.id })));
+    await tx.insert(inscripciones).values({ torneoId, equipoId: equipo.id, estado: "pendiente" });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 3. Cerrar la inscripción y evaluar
+// ---------------------------------------------------------------------------
+
+export async function cerrarInscripcion(id: number) {
+  await enTransaccion(async (tx) => {
+    const torneo = await torneoBloqueado(tx, id);
+    exigirEstado(torneo, ["inscripcion_abierta"], "cerrar la inscripción");
+    await tx.update(torneos).set({ estado: "inscripcion_cerrada" }).where(eq(torneos.id, id));
+  });
+}
+
+export async function reabrirInscripcion(id: number) {
+  await enTransaccion(async (tx) => {
+    const torneo = await torneoBloqueado(tx, id);
+    exigirEstado(torneo, ["inscripcion_cerrada"], "reabrir la inscripción");
+    await tx.update(torneos).set({ estado: "inscripcion_abierta" }).where(eq(torneos.id, id));
+  });
+}
+
+export async function evaluarInscripcion(inscripcionId: number, estado: "aceptada" | "rechazada") {
+  await enTransaccion(async (tx) => {
+    const [inscripcion] = await tx.select().from(inscripciones).where(eq(inscripciones.id, inscripcionId));
+    if (!inscripcion) throw new ErrorDeNegocio("La inscripción no existe.");
+    const torneo = await torneoBloqueado(tx, inscripcion.torneoId);
+    exigirEstado(torneo, ["inscripcion_cerrada"], "evaluar inscripciones (primero cerrá la inscripción)");
+    await tx.update(inscripciones).set({ estado }).where(eq(inscripciones.id, inscripcionId));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 4. Definir el formato
+// ---------------------------------------------------------------------------
+
+export async function definirFormato(id: number, config: ConfigFormato) {
+  const esGrupos = config.formato === "grupos_eliminacion";
+  if (esGrupos) {
+    const g = config.cantidadGrupos ?? 0;
+    const k = config.clasificadosPorGrupo ?? 0;
+    if (!Number.isInteger(g) || !Number.isInteger(k) || g < 1 || k < 1) {
+      throw new ErrorDeNegocio("Indicá la cantidad de grupos y cuántos clasifican por grupo.");
+    }
+    if (g * k < 2) throw new ErrorDeNegocio("Tienen que clasificar al menos 2 equipos en total.");
+  }
+
+  await enTransaccion(async (tx) => {
+    const torneo = await torneoBloqueado(tx, id);
+    exigirEstado(torneo, ESTADOS_ANTES_DEL_FIXTURE, "cambiar el formato");
+    // Si ya se terminó de evaluar, se valida contra los equipos aceptados.
+    if (torneo.estado === "inscripcion_cerrada" && (await cantidadPendientes(tx, id)) === 0) {
+      const error = validarConfig(config, (await idsAceptados(tx, id)).length);
+      if (error) throw new ErrorDeNegocio(error);
+    }
+    await tx
+      .update(torneos)
+      .set({
+        formato: config.formato as FormatoTorneo,
+        cantidadGrupos: esGrupos ? config.cantidadGrupos : null,
+        clasificadosPorGrupo: esGrupos ? config.clasificadosPorGrupo : null,
+      })
+      .where(eq(torneos.id, id));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 5. Generar el fixture y programar los partidos en horarios de cancha
+// ---------------------------------------------------------------------------
+
+export type Horario = { fecha: string; hora: string };
+export type ResultadoProgramacion = { programados: number; sinHorario: number[] };
+
+/**
+ * Ubica los partidos que todavía no tienen horario (en orden de número) en los horarios
+ * elegidos (en orden cronológico), y crea un bloqueo de cancha para cada uno.
+ */
+async function asignarHorarios(tx: Tx, torneo: Torneo, horarios: Horario[]): Promise<ResultadoProgramacion> {
+  const cancha = await bloquearCancha(tx, torneo.canchaId);
+  const pendientes = await tx
+    .select()
+    .from(partidos)
+    .where(and(eq(partidos.torneoId, torneo.id), isNull(partidos.fechaPartido)))
+    .orderBy(asc(partidos.numero));
+
+  const unicos = [...new Map(horarios.map((h) => [`${h.fecha} ${h.hora}`, h])).values()].sort((a, b) =>
+    `${a.fecha} ${a.hora}`.localeCompare(`${b.fecha} ${b.hora}`),
+  );
+  if (unicos.length > pendientes.length) {
+    throw new ErrorDeNegocio(
+      `Elegiste ${unicos.length} horarios pero hay ${pendientes.length} partidos para programar.`,
+    );
+  }
+
+  for (let i = 0; i < unicos.length; i++) {
+    const { fecha, hora } = unicos[i];
+    const franja = buscarFranja(cancha.tipoCancha, hora);
+    if (!esFechaValida(fecha) || !franja) throw new ErrorDeNegocio(`El horario ${fecha} ${hora} no es válido.`);
+    const texto = `del ${fechaCorta(fecha)} a las ${hora}`;
+    if (yaPaso(fecha, hora)) throw new ErrorDeNegocio(`El horario ${texto} ya pasó.`);
+    const conflicto = await buscarConflicto(tx, cancha.id, fecha, franja.inicio, franja.fin);
+    if (conflicto) {
+      throw new ErrorDeNegocio(
+        `El horario ${texto} ya no está disponible (${conflicto === "turno" ? "lo reservó un cliente" : "está bloqueado"}). Elegí otro.`,
+      );
+    }
+
+    const partido = pendientes[i];
+    const [bloqueo] = await tx
+      .insert(bloqueos)
+      .values({
+        canchaId: cancha.id,
+        fecha,
+        horaInicio: franja.inicio,
+        horaFin: franja.fin,
+        motivo: `Torneo: ${torneo.nombreTorneo}`, // se completa abajo con actualizarMotivos
+        partidoId: partido.id,
+      })
+      .returning({ id: bloqueos.id });
+    await tx
+      .update(partidos)
+      .set({ fechaPartido: fecha, horaPartido: franja.inicio, bloqueoId: bloqueo.id })
+      .where(eq(partidos.id, partido.id));
+  }
+
+  await actualizarMotivos(tx, torneo);
+  return { programados: unicos.length, sinHorario: pendientes.slice(unicos.length).map((p) => p.numero) };
+}
+
+export async function generarFixture(id: number, horarios: Horario[]): Promise<ResultadoProgramacion> {
+  return enTransaccion(async (tx) => {
+    const torneo = await torneoBloqueado(tx, id);
+    exigirEstado(torneo, ["inscripcion_cerrada"], "generar el fixture");
+    const pendientes = await cantidadPendientes(tx, id);
+    if (pendientes > 0) {
+      throw new ErrorDeNegocio(
+        pendientes === 1
+          ? "Queda 1 inscripción sin evaluar. Aceptala o rechazala primero."
+          : `Quedan ${pendientes} inscripciones sin evaluar. Aceptalas o rechazalas primero.`,
+      );
+    }
+    if (!torneo.formato) {
+      throw new ErrorDeNegocio("Formato de torneo no definido: elegí el formato antes de generar el fixture.");
+    }
+    const existentes = await tx.select({ id: partidos.id }).from(partidos).where(eq(partidos.torneoId, id));
+    if (existentes.length > 0) throw new ErrorDeNegocio("El fixture de este torneo ya fue generado.");
+
+    const config: ConfigFormato = {
+      formato: torneo.formato,
+      cantidadGrupos: torneo.cantidadGrupos,
+      clasificadosPorGrupo: torneo.clasificadosPorGrupo,
+    };
+    const aceptados = await idsAceptados(tx, id);
+    const error = validarConfig(config, aceptados.length);
+    if (error) throw new ErrorDeNegocio(error);
+
+    const plan = planificarFixture(config, aceptados);
+    await tx.insert(partidos).values(plan.map((p) => ({ ...p, torneoId: id })));
+    const resultado = await asignarHorarios(tx, torneo, horarios);
+    await tx.update(torneos).set({ estado: "fixture_generado" }).where(eq(torneos.id, id));
+    return resultado;
+  });
+}
+
+/** Programar más adelante los partidos que quedaron sin horario. */
+export async function programarPartidos(id: number, horarios: Horario[]): Promise<ResultadoProgramacion> {
+  if (horarios.length === 0) throw new ErrorDeNegocio("Elegí al menos un horario.");
+  return enTransaccion(async (tx) => {
+    const torneo = await torneoBloqueado(tx, id);
+    exigirEstado(torneo, ["fixture_generado", "publicado"], "programar partidos");
+    return asignarHorarios(tx, torneo, horarios);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 6. Publicar
+// ---------------------------------------------------------------------------
+
+export async function publicarTorneo(id: number) {
+  await enTransaccion(async (tx) => {
+    const torneo = await torneoBloqueado(tx, id);
+    exigirEstado(torneo, ["fixture_generado"], "publicar el torneo");
+    const [cancha] = await tx.select().from(canchas).where(eq(canchas.id, torneo.canchaId));
+
+    await tx.insert(avisos).values({
+      torneoId: id,
+      titulo: `Torneo ${torneo.nombreTorneo}`,
+      descripcion:
+        `El ${fechaLarga(torneo.fechaTorneo).toLowerCase()} arranca el torneo "${torneo.nombreTorneo}" ` +
+        `en la cancha de ${NOMBRE_CANCHA[cancha.tipoCancha].toLowerCase()}. ` +
+        `Ya está publicado el fixture con los partidos y sus horarios.`,
+    });
+    await tx.update(torneos).set({ estado: "publicado" }).where(eq(torneos.id, id));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 7. Resultados
+// ---------------------------------------------------------------------------
+
+/** ¿Ya se confirmaron los clasificados de los grupos? (algún partido de eliminación tiene equipos) */
+async function eliminacionIniciada(tx: Tx, torneoId: number) {
+  const elim = await tx
+    .select({ e1: partidos.equipo1Id, e2: partidos.equipo2Id })
+    .from(partidos)
+    .where(and(eq(partidos.torneoId, torneoId), eq(partidos.fase, "eliminacion")));
+  return elim.some((p) => p.e1 !== null || p.e2 !== null);
+}
+
+/**
+ * Carga (o corrige) el resultado de un partido. `ganador` es el id del equipo ganador o
+ * "empate" (solo en grupos de fútbol). En eliminación, el ganador pasa al partido siguiente.
+ * Cuando todos los partidos tienen resultado, el torneo queda finalizado.
+ */
+export async function cargarResultado(
+  partidoId: number,
+  resultado: string,
+  ganador: number | "empate",
+): Promise<{ finalizado: boolean }> {
+  if (!resultado.trim()) throw new ErrorDeNegocio("Escribí el resultado del partido.");
+
+  return enTransaccion(async (tx) => {
+    const [partido] = await tx.select().from(partidos).where(eq(partidos.id, partidoId));
+    if (!partido) throw new ErrorDeNegocio("El partido no existe.");
+    const torneo = await torneoBloqueado(tx, partido.torneoId);
+    // En un torneo finalizado se permite corregir resultados (ej. un error de tipeo).
+    exigirEstado(torneo, ["publicado", "finalizado"], "cargar resultados (el torneo tiene que estar publicado)");
+
+    if (partido.equipo1Id === null || partido.equipo2Id === null) {
+      throw new ErrorDeNegocio("Todavía no se conocen los dos equipos de este partido.");
+    }
+    if (!partido.fechaPartido) throw new ErrorDeNegocio("El partido todavía no tiene horario asignado.");
+
+    const [cancha] = await tx.select().from(canchas).where(eq(canchas.id, torneo.canchaId));
+    if (ganador === "empate") {
+      if (partido.fase !== "grupos" || cancha.tipoCancha !== "futbol") {
+        throw new ErrorDeNegocio("Solo los partidos de grupo de fútbol pueden terminar empatados.");
+      }
+    } else if (ganador !== partido.equipo1Id && ganador !== partido.equipo2Id) {
+      throw new ErrorDeNegocio("Elegí cuál de los dos equipos ganó.");
+    }
+    const nuevoGanador = ganador === "empate" ? null : ganador;
+
+    if (partido.fase === "grupos" && (await eliminacionIniciada(tx, torneo.id))) {
+      throw new ErrorDeNegocio("Ya se confirmaron los clasificados: los resultados de grupos no se pueden cambiar.");
+    }
+
+    // En eliminación, el ganador pasa al partido siguiente (si no es la final).
+    if (partido.fase === "eliminacion") {
+      const sig = siguienteUbicacion(partido.ronda!, partido.posicion!);
+      const [siguiente] = await tx
+        .select()
+        .from(partidos)
+        .where(
+          and(
+            eq(partidos.torneoId, torneo.id),
+            eq(partidos.fase, "eliminacion"),
+            eq(partidos.ronda, sig.ronda),
+            eq(partidos.posicion, sig.posicion),
+          ),
+        );
+      if (siguiente) {
+        if (siguiente.resultado && partido.ganadorId !== nuevoGanador) {
+          throw new ErrorDeNegocio("No se puede cambiar el ganador: el partido siguiente ya tiene resultado.");
+        }
+        await tx
+          .update(partidos)
+          .set(sig.lado === 1 ? { equipo1Id: nuevoGanador } : { equipo2Id: nuevoGanador })
+          .where(eq(partidos.id, siguiente.id));
+      }
+    }
+
+    await tx
+      .update(partidos)
+      .set({ resultado: resultado.trim(), ganadorId: nuevoGanador, empate: ganador === "empate" })
+      .where(eq(partidos.id, partidoId));
+    await actualizarMotivos(tx, torneo);
+
+    const sinResultado = await tx
+      .select({ id: partidos.id })
+      .from(partidos)
+      .where(and(eq(partidos.torneoId, torneo.id), isNull(partidos.resultado)));
+    if (sinResultado.length === 0) {
+      await tx.update(torneos).set({ estado: "finalizado" }).where(eq(torneos.id, torneo.id));
+      return { finalizado: true };
+    }
+    return { finalizado: false };
+  });
+}
+
+/**
+ * Formato grupos + eliminación: con los grupos terminados, el admin confirma quiénes
+ * clasifican (en orden: 1°, 2°...) y se completan los partidos de eliminación.
+ */
+export async function confirmarClasificados(torneoId: number, clasificados: Map<string, number[]>) {
+  await enTransaccion(async (tx) => {
+    const torneo = await torneoBloqueado(tx, torneoId);
+    exigirEstado(torneo, ["publicado"], "confirmar los clasificados");
+    if (torneo.formato !== "grupos_eliminacion") throw new ErrorDeNegocio("Este torneo no tiene fase de grupos.");
+    if (await eliminacionIniciada(tx, torneoId)) throw new ErrorDeNegocio("Los clasificados ya fueron confirmados.");
+
+    const deGrupos = await tx
+      .select()
+      .from(partidos)
+      .where(and(eq(partidos.torneoId, torneoId), eq(partidos.fase, "grupos")));
+    if (deGrupos.some((p) => !p.resultado)) {
+      throw new ErrorDeNegocio("Todavía hay partidos de grupo sin resultado.");
+    }
+
+    // Validación: de cada grupo, k equipos distintos que pertenezcan a ese grupo.
+    const k = torneo.clasificadosPorGrupo!;
+    const letras = [...new Set(deGrupos.map((p) => p.grupo!))].sort();
+    for (const letra of letras) {
+      const elegidos = clasificados.get(letra) ?? [];
+      const delGrupo = new Set(
+        deGrupos.filter((p) => p.grupo === letra).flatMap((p) => [p.equipo1Id!, p.equipo2Id!]),
+      );
+      if (elegidos.length !== k || new Set(elegidos).size !== k || elegidos.some((id) => !delGrupo.has(id))) {
+        throw new ErrorDeNegocio(
+          `Elegí ${k === 1 ? "1 equipo" : `${k} equipos distintos`} del grupo ${letra}.`,
+        );
+      }
+    }
+
+    const semillas = semillasDesdeGrupos(new Map(letras.map((l) => [l, clasificados.get(l)!])));
+    const cuadro = armarCuadro(semillas.length);
+    for (let i = 0; i < semillas.length; i++) {
+      const u = cuadro.ubicacionDeSemilla.get(i + 1)!;
+      await tx
+        .update(partidos)
+        .set(u.lado === 1 ? { equipo1Id: semillas[i] } : { equipo2Id: semillas[i] })
+        .where(
+          and(
+            eq(partidos.torneoId, torneoId),
+            eq(partidos.fase, "eliminacion"),
+            eq(partidos.ronda, u.ronda),
+            eq(partidos.posicion, u.posicion),
+          ),
+        );
+    }
+    await actualizarMotivos(tx, torneo);
+  });
+}

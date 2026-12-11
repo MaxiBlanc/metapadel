@@ -48,7 +48,7 @@ export type ResumenTurno = {
 // ---------------------------------------------------------------------------
 
 /** Paso 1: trae la cancha y bloquea su fila hasta el fin de la transacción. */
-async function bloquearCancha(tx: Tx, canchaId: number) {
+export async function bloquearCancha(tx: Tx, canchaId: number) {
   const [cancha] = await tx
     .select()
     .from(canchas)
@@ -58,15 +58,18 @@ async function bloquearCancha(tx: Tx, canchaId: number) {
   return cancha;
 }
 
-/** Paso 2: verifica que [inicio, fin) no se pise con turnos vigentes ni bloqueos. */
-async function verificarHorarioLibre(
+/**
+ * ¿Con qué se pisa el rango [inicio, fin) de esa cancha y fecha? Devuelve "turno", "bloqueo"
+ * o null si está libre. La usan también los torneos al programar partidos.
+ */
+export async function buscarConflicto(
   tx: Tx,
   canchaId: number,
   fecha: string,
   inicio: string,
   fin: string,
   excluirTurnoId?: number,
-) {
+): Promise<"turno" | "bloqueo" | null> {
   const [turnoEnConflicto] = await tx
     .select({ id: turnos.id })
     .from(turnos)
@@ -81,11 +84,7 @@ async function verificarHorarioLibre(
       ),
     )
     .limit(1);
-  if (turnoEnConflicto) {
-    throw new ErrorDeNegocio(
-      `El horario de las ${inicio} ya fue reservado por otra persona. Elegí otro horario.`,
-    );
-  }
+  if (turnoEnConflicto) return "turno";
 
   const [bloqueo] = await tx
     .select({ motivo: bloqueos.motivo })
@@ -99,7 +98,25 @@ async function verificarHorarioLibre(
       ),
     )
     .limit(1);
-  if (bloqueo) {
+  return bloqueo ? "bloqueo" : null;
+}
+
+/** Paso 2: verifica que [inicio, fin) no se pise con turnos vigentes ni bloqueos. */
+async function verificarHorarioLibre(
+  tx: Tx,
+  canchaId: number,
+  fecha: string,
+  inicio: string,
+  fin: string,
+  excluirTurnoId?: number,
+) {
+  const conflicto = await buscarConflicto(tx, canchaId, fecha, inicio, fin, excluirTurnoId);
+  if (conflicto === "turno") {
+    throw new ErrorDeNegocio(
+      `El horario de las ${inicio} ya fue reservado por otra persona. Elegí otro horario.`,
+    );
+  }
+  if (conflicto === "bloqueo") {
     throw new ErrorDeNegocio(`El horario de las ${inicio} no está disponible. Elegí otro horario.`);
   }
 }

@@ -90,6 +90,7 @@ Es un trabajo práctico universitario: el objetivo es un código simple, legible
 app/
   page.tsx                      Inicio público (/): las dos canchas y sus precios
   reservar/page.tsx             Disponibilidad y reserva de turnos (/reservar)
+  torneos/...                   Torneos publicados: fixture y resultados (/torneos)
   admin/
     login/page.tsx              Login del administrador (/admin/login)
     api/horarios/route.ts       Horarios libres de una cancha y fecha (lo usa el panel)
@@ -98,10 +99,12 @@ app/
     (panel)/page.tsx            Inicio del panel (/admin)
     (panel)/turnos/...          Agenda de turnos, cargar y modificar turnos
     (panel)/bloqueos/...        Bloqueos de horario
+    (panel)/torneos/...         Torneos: inscripción, fixture, publicación y resultados
 components/
   ui.tsx                        Botones, campos y avisos con la paleta del logo
   publico/                      Encabezado y formulario de reserva públicos
   admin/                        Formularios y botones del panel
+  torneos/                      Vista del fixture y etiqueta de estado del torneo
 lib/
   db/
     schema.ts                   Definición de todas las tablas
@@ -122,6 +125,7 @@ lib/
   bloqueos/
     servicio.ts                 Crear, modificar y eliminar bloqueos
     acciones.ts                 Acciones del panel sobre bloqueos
+  torneos/                      Torneos: fixture, consultas, operaciones y acciones
   errores.ts                    Errores de reglas de negocio con mensaje para el usuario
 drizzle/                        Migraciones SQL generadas
 proxy.ts                        Protege todas las rutas /admin/*
@@ -129,7 +133,7 @@ public/logo.png                 Logo de Meta Padel
 ```
 
 > **Cómo está organizado el código:** las páginas (`app/`) solo muestran datos y
-> formularios; las reglas del negocio están en `lib/turnos` y `lib/bloqueos`. Así, por
+> formularios; las reglas del negocio están en `lib/turnos`, `lib/bloqueos` y `lib/torneos`. Así, por
 > ejemplo, la reserva pública y la carga manual del admin usan exactamente la misma
 > función (`reservarTurno`) y las mismas validaciones.
 
@@ -365,6 +369,134 @@ Migración `drizzle/0001_turnos_cancelacion.sql`:
 - Prueba manual en el navegador: reserva pública completa, validación de campos vacíos,
   agenda, edición, cancelación tardía con su aviso y etiqueta, bloqueo rechazado y
   aceptado, y su reflejo en la página pública.
+- `npm run build`, `npm run typecheck` y `npm run lint` sin errores.
+- Los datos de prueba se borraron de la base al terminar.
+
+**Estado:** ✅ terminada.
+
+---
+
+### Etapa 2 — Torneos (CU10 y CU11)
+
+El administrador organiza torneos completos desde el panel (`/admin/torneos`) y el público
+ve el fixture y los resultados en `/torneos`.
+
+#### Cómo funciona un torneo, paso a paso
+
+Cada torneo pasa por estos estados, y la pantalla del panel muestra en cada momento solo
+los pasos que corresponden:
+
+```
+Inscripción abierta → Inscripción cerrada → Fixture generado → Publicado → Finalizado
+```
+
+1. **Crear el torneo:** nombre, fecha, cancha y cantidad de equipos prevista. Nace con la
+   inscripción abierta y sin formato.
+2. **Inscribir equipos:** nombre, teléfono, categoría y al menos 2 jugadores (DNI de 8
+   números y nombre). Cada equipo queda *pendiente*. Un mismo DNI no puede estar dos veces
+   en el equipo ni en dos equipos del mismo torneo.
+3. **Cerrar la inscripción y evaluar:** con el botón "Cerrar inscripción" el admin pasa a
+   aceptar o rechazar cada equipo. Si al terminar hay menos aceptados que los previstos,
+   se muestra un aviso con tres opciones: cambiar la cantidad prevista, reabrir la
+   inscripción o seguir igual.
+4. **Elegir el formato:**
+   - *Eliminación directa:* cuadro de llaves completo. Si la cantidad de equipos no es
+     potencia de 2 (4, 8, 16…), algunos equipos pasan directo a la segunda ronda (pase libre).
+   - *Grupos + eliminación:* el admin indica cuántos grupos y cuántos clasifican por grupo.
+     En cada grupo juegan todos contra todos y los clasificados arman el cuadro de
+     eliminación (1° de un grupo contra 2° de otro, etc.).
+
+   Si no hay formato definido, el sistema no deja generar el fixture y avisa
+   "Formato de torneo no definido".
+5. **Generar el fixture y elegir horarios:** el sistema calcula cuántos partidos hay y el
+   admin marca en un calendario los horarios de la cancha que quiere usar, en los días que
+   quiera (por ejemplo, 3 un día, 3 al siguiente y 2 al otro). Los partidos se ubican
+   automáticamente en orden: primero los de grupos y después cada ronda. Cada horario
+   elegido crea un **bloqueo** con el motivo `Torneo: <nombre> - <equipo1> vs <equipo2>`,
+   así queda ocupado en la reserva pública y en la agenda del panel. Se pueden marcar
+   menos horarios que partidos: el sistema avisa cuáles quedaron sin horario y se
+   programan después.
+6. **Publicar:** el fixture pasa a verse en la página pública y se crea un **aviso** con
+   título y descripción armados automáticamente.
+7. **Cargar resultados:** el resultado es texto libre (ej. "6-4 6-3" o "3 a 1") y el admin
+   marca quién ganó. En eliminación, el ganador pasa solo al partido siguiente. En el
+   formato con grupos, cuando terminan los grupos el admin confirma los clasificados (ya
+   vienen ordenados por la tabla; si hay empate en puntos, elige él el orden). Cuando
+   todos los partidos tienen resultado, el torneo queda **finalizado**.
+
+#### Reglas de puntuación
+
+- **Fútbol 5:** 3 puntos por partido ganado y 1 por empate. Solo los partidos de grupo
+  pueden terminar empatados; en eliminación siempre tiene que haber un ganador.
+- **Pádel:** solo se gana o se pierde (no hay empates). En la tabla se ordena por partidos
+  ganados.
+
+#### Página pública (CU11)
+
+- `/torneos`: lista de los torneos publicados o finalizados.
+- `/torneos/<id>`: tablas de cada grupo, partidos con fecha y hora ("Horario a confirmar"
+  si todavía no tienen), cuadro de eliminación por rondas, resultados y el campeón cuando
+  termina. Los torneos que no están publicados no se pueden ver (página no encontrada).
+- Se agregó el enlace "Torneos" en el encabezado público.
+
+#### Cambios en la base de datos
+
+Migración `drizzle/0002_torneos_fixture_avisos.sql`:
+
+- `torneos`: `formato`, `cantidad_grupos` y `clasificados_por_grupo`.
+- `partidos`: número de partido, fase (grupos/eliminación), grupo, ronda y posición en el
+  cuadro, ganador y marca de empate. Los equipos pueden quedar vacíos hasta que se
+  conozcan (ej. la final antes de jugarse las semifinales).
+- Nueva tabla `avisos` (título, descripción, fecha de publicación y torneo relacionado),
+  que no existía en el modelo original y hacía falta para el paso de publicar.
+
+#### Cómo está organizado el código
+
+```
+lib/torneos/
+  config.ts       Nombres de estados y formatos, límites (jugadores por equipo, etc.)
+  fixture.ts      Lógica pura del fixture: cuadro de llaves, grupos, tabla de posiciones
+  validacion.ts   Validación de los formularios de torneo y equipo
+  consultas.ts    Lecturas para el panel y la página pública
+  servicio.ts     Todas las operaciones del CU10, cada una en una transacción
+  acciones.ts     Acciones del panel (exigen sesión de administrador)
+app/admin/(panel)/torneos/...   Listado, detalle del torneo e inscripción de equipos
+app/torneos/...                 Páginas públicas del fixture
+components/torneos/             Vista del fixture (la usan el panel y la página pública)
+```
+
+`lib/torneos/fixture.ts` no toca la base de datos: recibe equipos y devuelve el plan de
+partidos. Eso permitió probar el armado del cuadro y de los grupos por separado.
+
+Para que el horario de un partido no se superponga con una reserva, la programación usa
+la misma verificación que las reservas de turnos (bloqueo de la cancha dentro de una
+transacción y control de superposición).
+
+#### Decisiones tomadas
+
+- Los equipos se reparten al azar en el cuadro y en los grupos.
+- Los datos del torneo y el formato se pueden cambiar hasta que se genera el fixture.
+- Se puede corregir un resultado mientras no cambie un ganador que ya avanzó y jugó el
+  partido siguiente. Los resultados de grupo quedan fijos al confirmar los clasificados.
+- En un torneo finalizado se pueden corregir errores de tipeo en los resultados.
+
+#### Verificación realizada
+
+- Prueba automática contra la base real (31 comprobaciones) con un torneo de pádel por
+  eliminación directa y uno de fútbol con grupos, entre ellas:
+  - Inscripción con DNI repetido rechazada; no se evalúa con la inscripción abierta ni se
+    inscribe con la inscripción cerrada.
+  - Fixture bloqueado con equipos pendientes y sin formato ("Formato de torneo no definido").
+  - Partidos ubicados en orden cronológico, bloqueos con el motivo correcto, horarios del
+    torneo ocupados en la disponibilidad pública, reserva rechazada sobre un partido.
+  - Avance de ganadores a la final, motivo del bloqueo actualizado con los equipos, empate
+    rechazado en pádel y en eliminación, torneo finalizado al cargar el último resultado.
+  - Clasificados de grupos validados y ubicados en el cuadro.
+- Prueba manual en el navegador de todo el recorrido: inscripción con error de DNI,
+  evaluación, aviso de cupo incompleto, formato inválido y válido, selección de horarios,
+  partido sin horario programado después, publicación, empate, desempate de clasificados
+  elegido por el admin, final, campeón en la página pública y horarios ocupados en
+  `/reservar`.
 - `npm run build`, `npm run typecheck` y `npm run lint` sin errores.
 - Los datos de prueba se borraron de la base al terminar.
 
