@@ -1,26 +1,36 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/*
+ * Paleta tomada del logo de Meta Padel:
+ *   navy  → texto "META PADEL" y silueta del jugador
+ *   royal → remera del jugador / subtítulo
+ *   mist  → silueta de fondo (celeste grisáceo)
+ *   lime  → pelota
+ */
+@theme {
+  --color-navy-950: #0f2236;
+  --color-navy-900: #16304d;
+  --color-navy-800: #1d3b5c;
+  --color-navy-700: #26497a;
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-royal-700: #23508f;
+  --color-royal-600: #2c5fa8;
+  --color-royal-500: #3f74c0;
+  --color-royal-100: #dde7f5;
+
+  --color-mist-50: #f5f8fb;
+  --color-mist-100: #eaf0f6;
+  --color-mist-200: #d6e1ec;
+  --color-mist-300: #bccbdb;
+
+  --color-lime-500: #a3cb38;
+  --color-lime-400: #b8da5a;
+
   --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-display: var(--font-roboto-slab);
 }
 
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--color-mist-50);
+  color: var(--color-navy-900);
 }

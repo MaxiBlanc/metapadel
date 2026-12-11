@@ -1,0 +1,302 @@
+/**
+ * Esquema completo de la base de datos de MetaPadel.
+ *
+ * Convenciones:
+ * - Los nombres de tablas y columnas están en snake_case (como en la documentación).
+ *   En TypeScript se acceden en camelCase (ej. turnos.fechaTurno).
+ * - Los "estados" y "tipos" son columnas de texto con un CHECK que limita los valores
+ *   permitidos. Las listas de valores se exportan para reutilizarlas en la app.
+ */
+import { sql } from "drizzle-orm";
+import {
+  type AnyPgColumn,
+  boolean,
+  check,
+  date,
+  index,
+  integer,
+  numeric,
+  pgTable,
+  serial,
+  text,
+  time,
+  timestamp,
+  uniqueIndex,
+  varchar,
+} from "drizzle-orm/pg-core";
+
+// ---------------------------------------------------------------------------
+// Valores permitidos
+// ---------------------------------------------------------------------------
+
+export const TIPOS_CANCHA = ["padel", "futbol"] as const;
+export const ESTADOS_TORNEO = [
+  "inscripcion_abierta",
+  "inscripcion_cerrada",
+  "fixture_generado",
+  "publicado",
+  "finalizado",
+] as const;
+export const ESTADOS_INSCRIPCION = ["pendiente", "aceptada", "rechazada"] as const;
+export const TIPOS_MOVIMIENTO = ["ingreso", "egreso"] as const;
+export const TIPOS_NOTIFICACION = ["nueva_reserva", "recordatorio"] as const;
+
+export type TipoCancha = (typeof TIPOS_CANCHA)[number];
+export type EstadoTorneo = (typeof ESTADOS_TORNEO)[number];
+export type EstadoInscripcion = (typeof ESTADOS_INSCRIPCION)[number];
+export type TipoMovimiento = (typeof TIPOS_MOVIMIENTO)[number];
+export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];
+
+/** Arma "columna IN ('a', 'b', ...)" para usar dentro de un CHECK. */
+const enLista = (columna: AnyPgColumn, valores: readonly string[]) =>
+  sql`${columna} in (${sql.raw(valores.map((v) => `'${v}'`).join(", "))})`;
+
+// ---------------------------------------------------------------------------
+// Administradores
+// ---------------------------------------------------------------------------
+
+export const admins = pgTable("admins", {
+  id: serial("id").primaryKey(),
+  nombre: text("nombre").notNull(),
+  email: text("email").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ---------------------------------------------------------------------------
+// Canchas (exactamente 2 filas: padel y futbol)
+// El UNIQUE + CHECK sobre tipo_cancha hacen imposible tener una tercera cancha.
+// ---------------------------------------------------------------------------
+
+export const canchas = pgTable(
+  "canchas",
+  {
+    id: serial("id").primaryKey(),
+    tipoCancha: text("tipo_cancha").$type<TipoCancha>().notNull().unique(),
+    precioTurno: numeric("precio_turno", { precision: 12, scale: 2, mode: "number" }).notNull(),
+  },
+  (t) => [
+    check("canchas_tipo_check", enLista(t.tipoCancha, TIPOS_CANCHA)),
+    check("canchas_precio_check", sql`${t.precioTurno} >= 0`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Usuarios (clientes que reservan)
+// ---------------------------------------------------------------------------
+
+export const usuarios = pgTable("usuarios", {
+  id: serial("id").primaryKey(),
+  nombre: text("nombre").notNull(),
+  telefono: text("telefono").notNull(),
+  gmail: text("gmail"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ---------------------------------------------------------------------------
+// Turnos
+// ---------------------------------------------------------------------------
+
+export const turnos = pgTable(
+  "turnos",
+  {
+    id: serial("id").primaryKey(),
+    canchaId: integer("cancha_id")
+      .notNull()
+      .references(() => canchas.id, { onDelete: "restrict" }),
+    usuarioId: integer("usuario_id").references(() => usuarios.id, { onDelete: "set null" }),
+    fechaTurno: date("fecha_turno").notNull(),
+    horaInicio: time("hora_inicio").notNull(),
+    horaFin: time("hora_fin").notNull(),
+    /** true = vigente/reservado, false = cancelado */
+    estado: boolean("estado").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    // Consulta de disponibilidad: "turnos de la cancha X en la fecha Y".
+    index("turnos_cancha_fecha_idx").on(t.canchaId, t.fechaTurno),
+    index("turnos_usuario_idx").on(t.usuarioId),
+    // Evita reservar dos veces el mismo horario (los cancelados no cuentan).
+    uniqueIndex("turnos_sin_doble_reserva_idx")
+      .on(t.canchaId, t.fechaTurno, t.horaInicio)
+      .where(sql`${t.estado} = true`),
+    check("turnos_horario_check", sql`${t.horaFin} > ${t.horaInicio}`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Bloqueos de cancha (clases, partidos de torneo, mantenimiento, etc.)
+// ---------------------------------------------------------------------------
+
+export const bloqueos = pgTable(
+  "bloqueos",
+  {
+    id: serial("id").primaryKey(),
+    canchaId: integer("cancha_id")
+      .notNull()
+      .references(() => canchas.id, { onDelete: "restrict" }),
+    fecha: date("fecha").notNull(),
+    horaInicio: time("hora_inicio").notNull(),
+    horaFin: time("hora_fin").notNull(),
+    motivo: text("motivo").notNull(),
+    // Referencia circular con partidos: se usa una función para resolverla.
+    partidoId: integer("partido_id").references((): AnyPgColumn => partidos.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [
+    index("bloqueos_cancha_fecha_idx").on(t.canchaId, t.fecha),
+    check("bloqueos_horario_check", sql`${t.horaFin} > ${t.horaInicio}`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Torneos
+// ---------------------------------------------------------------------------
+
+export const torneos = pgTable(
+  "torneos",
+  {
+    id: serial("id").primaryKey(),
+    nombreTorneo: text("nombre_torneo").notNull(),
+    fechaTorneo: date("fecha_torneo").notNull(),
+    canchaId: integer("cancha_id")
+      .notNull()
+      .references(() => canchas.id, { onDelete: "restrict" }),
+    /** null hasta que el admin lo defina */
+    formato: text("formato"),
+    cantidadEquiposPrevista: integer("cantidad_equipos_prevista").notNull(),
+    estado: text("estado").$type<EstadoTorneo>().notNull().default("inscripcion_abierta"),
+  },
+  (t) => [
+    index("torneos_fecha_idx").on(t.fechaTorneo),
+    check("torneos_estado_check", enLista(t.estado, ESTADOS_TORNEO)),
+    check("torneos_cantidad_check", sql`${t.cantidadEquiposPrevista} >= 2`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Equipos y jugadores
+// ---------------------------------------------------------------------------
+
+export const equipos = pgTable("equipos", {
+  id: serial("id").primaryKey(),
+  nombreEquipo: text("nombre_equipo").notNull(),
+  telefono: text("telefono").notNull(),
+  categoria: text("categoria").notNull(),
+});
+
+export const jugadores = pgTable(
+  "jugadores",
+  {
+    id: serial("id").primaryKey(),
+    equipoId: integer("equipo_id")
+      .notNull()
+      .references(() => equipos.id, { onDelete: "cascade" }),
+    dni: varchar("dni", { length: 8 }).notNull(),
+    nombre: text("nombre").notNull(),
+  },
+  (t) => [
+    index("jugadores_equipo_idx").on(t.equipoId),
+    check("jugadores_dni_check", sql`${t.dni} ~ '^[0-9]{8}$'`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Inscripciones de equipos a torneos
+// ---------------------------------------------------------------------------
+
+export const inscripciones = pgTable(
+  "inscripciones",
+  {
+    id: serial("id").primaryKey(),
+    torneoId: integer("torneo_id")
+      .notNull()
+      .references(() => torneos.id, { onDelete: "cascade" }),
+    equipoId: integer("equipo_id")
+      .notNull()
+      .references(() => equipos.id, { onDelete: "cascade" }),
+    fechaInscripcion: timestamp("fecha_inscripcion", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    estado: text("estado").$type<EstadoInscripcion>().notNull().default("pendiente"),
+  },
+  (t) => [
+    // Un equipo se inscribe una sola vez a cada torneo.
+    uniqueIndex("inscripciones_torneo_equipo_idx").on(t.torneoId, t.equipoId),
+    check("inscripciones_estado_check", enLista(t.estado, ESTADOS_INSCRIPCION)),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Partidos de torneo
+// ---------------------------------------------------------------------------
+
+export const partidos = pgTable(
+  "partidos",
+  {
+    id: serial("id").primaryKey(),
+    torneoId: integer("torneo_id")
+      .notNull()
+      .references(() => torneos.id, { onDelete: "cascade" }),
+    equipo1Id: integer("equipo1_id")
+      .notNull()
+      .references(() => equipos.id, { onDelete: "restrict" }),
+    equipo2Id: integer("equipo2_id")
+      .notNull()
+      .references(() => equipos.id, { onDelete: "restrict" }),
+    fechaPartido: date("fecha_partido"),
+    horaPartido: time("hora_partido"),
+    resultado: text("resultado"),
+    bloqueoId: integer("bloqueo_id").references((): AnyPgColumn => bloqueos.id, {
+      onDelete: "set null",
+    }),
+  },
+  (t) => [
+    index("partidos_torneo_idx").on(t.torneoId),
+    check("partidos_equipos_distintos_check", sql`${t.equipo1Id} <> ${t.equipo2Id}`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Movimientos financieros
+// ---------------------------------------------------------------------------
+
+export const movimientosFinancieros = pgTable(
+  "movimientos_financieros",
+  {
+    id: serial("id").primaryKey(),
+    tipo: text("tipo").$type<TipoMovimiento>().notNull(),
+    monto: numeric("monto", { precision: 12, scale: 2, mode: "number" }).notNull(),
+    descripcion: text("descripcion").notNull(),
+    turnoId: integer("turno_id").references(() => turnos.id, { onDelete: "set null" }),
+    fecha: timestamp("fecha", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("movimientos_fecha_idx").on(t.fecha),
+    check("movimientos_tipo_check", enLista(t.tipo, TIPOS_MOVIMIENTO)),
+    check("movimientos_monto_check", sql`${t.monto} > 0`),
+    check("movimientos_descripcion_check", sql`length(trim(${t.descripcion})) > 0`),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Notificaciones (emails de nueva reserva y recordatorios)
+// ---------------------------------------------------------------------------
+
+export const notificaciones = pgTable(
+  "notificaciones",
+  {
+    id: serial("id").primaryKey(),
+    tipoNotificacion: text("tipo_notificacion").$type<TipoNotificacion>().notNull(),
+    destinatario: text("destinatario").notNull(),
+    turnoId: integer("turno_id").references(() => turnos.id, { onDelete: "set null" }),
+    /** Cuándo se envió (o se debe enviar, en el caso de recordatorios). */
+    fechaEnvio: timestamp("fecha_envio", { withTimezone: true }),
+    enviado: boolean("enviado").notNull().default(false),
+  },
+  (t) => [
+    index("notificaciones_pendientes_idx").on(t.enviado, t.fechaEnvio),
+    check("notificaciones_tipo_check", enLista(t.tipoNotificacion, TIPOS_NOTIFICACION)),
+  ],
+);
