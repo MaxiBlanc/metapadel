@@ -1,8 +1,57 @@
-export default function AdminHomePage() {
+import { and, count, eq } from "drizzle-orm";
+import { io } from "next/cache";
+import Link from "next/link";
+import { Tarjeta, Titulo } from "@/components/ui";
+import { db } from "@/lib/db";
+import { turnos } from "@/lib/db/schema";
+import { listarBloqueosDesde } from "@/lib/turnos/consultas";
+import { fechaLarga, hoy } from "@/lib/turnos/horarios";
+
+// Página del panel: depende de la sesión y de la fecha actual, se arma en cada pedido.
+export const instant = false;
+
+export default async function AdminHomePage() {
+  await io(); // la página depende de la fecha actual: se arma en cada pedido
+  const hoyStr = hoy();
+  const [[{ turnosHoy }], bloqueos] = await Promise.all([
+    db
+      .select({ turnosHoy: count() })
+      .from(turnos)
+      .where(and(eq(turnos.fechaTurno, hoyStr), eq(turnos.estado, true))),
+    listarBloqueosDesde(hoyStr),
+  ]);
+
   return (
-    <div className="rounded-2xl border border-mist-200 bg-white p-8 shadow-sm">
-      <h1 className="font-display text-2xl font-bold text-navy-900">Panel de administración</h1>
-      <p className="mt-2 text-royal-600">En construcción.</p>
+    <div>
+      <Titulo subtitulo={<span>{fechaLarga(hoyStr)}</span>}>
+        Panel de administración
+      </Titulo>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Acceso
+          href="/admin/turnos"
+          titulo="Turnos"
+          dato={`${turnosHoy} ${turnosHoy === 1 ? "turno reservado" : "turnos reservados"} para hoy`}
+          descripcion="Ver la agenda, cargar, modificar o cancelar turnos."
+        />
+        <Acceso
+          href="/admin/bloqueos"
+          titulo="Bloqueos"
+          dato={`${bloqueos.length} ${bloqueos.length === 1 ? "bloqueo próximo" : "bloqueos próximos"}`}
+          descripcion="Bloquear horarios para clases u otros usos."
+        />
+      </div>
     </div>
+  );
+}
+
+function Acceso(props: { href: string; titulo: string; dato: string; descripcion: string }) {
+  return (
+    <Link href={props.href} className="group">
+      <Tarjeta className="h-full transition group-hover:border-royal-500 group-hover:shadow-md">
+        <p className="font-display text-xl font-bold text-navy-900">{props.titulo}</p>
+        <p className="mt-2 text-2xl font-semibold text-royal-600">{props.dato}</p>
+        <p className="mt-2 text-sm text-navy-700/70">{props.descripcion}</p>
+      </Tarjeta>
+    </Link>
   );
 }

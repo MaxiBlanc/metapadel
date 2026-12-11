@@ -89,7 +89,9 @@ export const usuarios = pgTable("usuarios", {
   id: serial("id").primaryKey(),
   nombre: text("nombre").notNull(),
   telefono: text("telefono").notNull(),
-  gmail: text("gmail"),
+  // Único: si un cliente vuelve a reservar con el mismo gmail, se reutiliza su registro.
+  // Se guarda siempre en minúsculas.
+  gmail: text("gmail").unique(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -110,6 +112,13 @@ export const turnos = pgTable(
     horaFin: time("hora_fin").notNull(),
     /** true = vigente/reservado, false = cancelado */
     estado: boolean("estado").notNull().default(true),
+    /** Momento en que se informó la cancelación (null si el turno sigue vigente). */
+    fechaCancelacion: timestamp("fecha_cancelacion", { withTimezone: true }),
+    /**
+     * true si se canceló con menos de 24hs de anticipación: según la política del negocio
+     * corresponde cobrar el 50% (lo cobra el admin a mano, el sistema solo deja la marca).
+     */
+    cobroPendiente50: boolean("cobro_pendiente_50").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

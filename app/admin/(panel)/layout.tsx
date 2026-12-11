@@ -1,7 +1,8 @@
 import Image from "next/image";
 import Link from "next/link";
-import { requireAdmin } from "@/lib/auth/dal";
+import { NavAdmin } from "@/components/admin/nav-admin";
 import { logout } from "@/lib/auth/actions";
+import { requireAdmin } from "@/lib/auth/dal";
 
 // El panel siempre depende de la cookie de sesión, así que no se prerenderiza:
 // se permite que la ruta "bloquee" hasta tener los datos del request (Cache Components).
@@ -14,7 +15,7 @@ export default async function PanelLayout({ children }: LayoutProps<"/admin">) {
   return (
     <div className="flex flex-1 flex-col">
       <header className="border-b-4 border-lime-500 bg-navy-900 text-white">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 pt-3">
           <Link href="/admin" className="flex items-center gap-3">
             <Image
               src="/logo.png"
@@ -36,6 +37,9 @@ export default async function PanelLayout({ children }: LayoutProps<"/admin">) {
               </button>
             </form>
           </div>
+        </div>
+        <div className="mx-auto mt-3 max-w-6xl px-4">
+          <NavAdmin />
         </div>
       </header>
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8">{children}</main>
