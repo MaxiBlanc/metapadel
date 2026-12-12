@@ -1,7 +1,9 @@
 "use server";
 
 import { refresh } from "next/cache";
+import { after } from "next/server";
 import { mensajeDeError } from "@/lib/errores";
+import { enviarAvisoNuevaReserva } from "@/lib/notificaciones/servicio";
 import { reservarTurno, type ResumenTurno } from "./servicio";
 import { type DatosCliente, type ErroresCliente, leerTexto, validarCliente } from "./validacion";
 
@@ -36,6 +38,8 @@ export async function reservarTurnoPublico(
       cliente: cliente.datos,
       origen: "publico",
     });
+    // CU9: el mail al admin se manda después de responder, sin demorar la reserva.
+    after(() => enviarAvisoNuevaReserva(turno.id));
     refresh(); // vuelve a calcular la disponibilidad en pantalla
     return { ok: true, turno };
   } catch (error) {

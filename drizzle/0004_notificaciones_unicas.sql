@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "notificaciones_unica_idx" ON "notificaciones" USING btree ("tipo_notificacion","turno_id","destinatario");

@@ -17,6 +17,7 @@ import { and, eq, gt, lt, ne } from "drizzle-orm";
 import { enTransaccion, type Tx } from "@/lib/db";
 import { bloqueos, canchas, movimientosFinancieros, turnos, usuarios } from "@/lib/db/schema";
 import { ErrorDeNegocio, esViolacionUnica } from "@/lib/errores";
+import { registrarAvisoNuevaReserva } from "@/lib/notificaciones/servicio";
 import {
   HORAS_MINIMAS_CANCELACION_SIN_CARGO,
   MAX_DIAS_ANTICIPACION_PUBLICA,
@@ -206,6 +207,9 @@ export async function reservarTurno(input: {
       ),
       turnoId: turno.id,
     });
+
+    // CU9: el aviso al admin queda registrado junto con la reserva; se envía después.
+    await registrarAvisoNuevaReserva(tx, turno.id);
 
     return {
       id: turno.id,

@@ -2,8 +2,10 @@
 
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
+import { after } from "next/server";
 import { requireAdmin } from "@/lib/auth/dal";
 import { mensajeDeError } from "@/lib/errores";
+import { enviarAvisoNuevaReserva } from "@/lib/notificaciones/servicio";
 import { cancelarTurno, modificarTurno, reservarTurno } from "./servicio";
 import { type DatosCliente, type ErroresCliente, leerTexto, validarCliente } from "./validacion";
 
@@ -43,13 +45,15 @@ export async function guardarTurno(
     if (turnoId) {
       await modificarTurno(turnoId, { fecha, horaInicio: hora, cliente: cliente.datos });
     } else {
-      await reservarTurno({
+      const turno = await reservarTurno({
         canchaId: Number(formData.get("canchaId")),
         fecha,
         horaInicio: hora,
         cliente: cliente.datos,
         origen: "admin",
       });
+      // CU9: el mail al admin se manda después de responder, sin demorar la carga.
+      after(() => enviarAvisoNuevaReserva(turno.id));
     }
   } catch (error) {
     return { error: mensajeDeError(error), valores };

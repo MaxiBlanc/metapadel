@@ -21,7 +21,8 @@ Es un trabajo práctico universitario: el objetivo es un código simple, legible
 | Base de datos           | PostgreSQL en [Neon](https://neon.tech)                     |
 | Acceso a la base        | [Drizzle ORM](https://orm.drizzle.team) + `@neondatabase/serverless` |
 | Sesión del administrador| Cookie firmada con [`jose`](https://github.com/panva/jose) y contraseñas con `bcryptjs` |
-| Hosting (más adelante)  | Vercel                                                      |
+| Emails                  | [Nodemailer](https://nodemailer.com) con el SMTP de Gmail   |
+| Hosting                 | Vercel (+ [cron-job.org](https://cron-job.org) para los recordatorios) |
 
 ---
 
@@ -41,6 +42,14 @@ Es un trabajo práctico universitario: el objetivo es un código simple, legible
    | `SESSION_SECRET`      | Texto secreto de al menos 32 caracteres para firmar la sesión.         |
    | `SEED_ADMIN_EMAIL`    | Email del administrador de prueba que crea el seed.                    |
    | `SEED_ADMIN_PASSWORD` | (Opcional) Su contraseña. Si se deja vacía, se genera una al azar.     |
+   | `GMAIL_USER`          | Cuenta de Gmail que envía los mails.                                   |
+   | `GMAIL_APP_PASSWORD`  | Contraseña de aplicación de esa cuenta (no la contraseña normal).      |
+   | `ADMIN_NOTIFICATION_EMAIL` | Casilla que recibe los avisos de reservas y turnos próximos.      |
+   | `CRON_SECRET`         | Token secreto que tiene que mandar el cron de recordatorios.           |
+   | `RECORDATORIO_DESDE_MINUTOS` / `..._HASTA_MINUTOS` | (Opcional) Ventana de los recordatorios; por defecto 60 a 120. |
+   | `MAIL_SIMULADO`       | (Solo local) Con `1`, los mails no se envían: se muestran en la consola. |
+
+   En `.env.example` está cada una con su descripción.
 
    Para generar un `SESSION_SECRET`:
 
@@ -97,6 +106,7 @@ app/
   admin/
     login/page.tsx              Login del administrador (/admin/login)
     api/horarios/route.ts       Horarios libres de una cancha y fecha (lo usa el panel)
+  api/recordatorios/route.ts    Recordatorios de turnos (la llama cron-job.org)
     (panel)/layout.tsx          Encabezado y menú del panel + verificación de sesión
     (panel)/loading.tsx         "Cargando…" mientras una página del panel trae datos
     (panel)/page.tsx            Inicio del panel (/admin)
@@ -134,6 +144,7 @@ lib/
   torneos/                      Torneos: fixture, consultas, operaciones y acciones
   finanzas/                     Movimientos, balances y formato de montos
   avisos/                       Avisos: validación, consultas, operaciones y acciones
+  notificaciones/               Emails: configuración, envío, plantillas y recordatorios
   errores.ts                    Errores de reglas de negocio con mensaje para el usuario
 drizzle/                        Migraciones SQL generadas
 proxy.ts                        Protege todas las rutas /admin/*
@@ -586,6 +597,100 @@ panel, y las secciones en el menú.
   - Avisos: validación de campos vacíos, publicar, editar y eliminar con confirmación;
     los avisos en el inicio y en `/avisos`, del más nuevo al más viejo.
 - `npm run build`, `npm run typecheck` y `npm run lint` sin errores.
+- Los datos de prueba se borraron de la base al terminar.
+
+**Estado:** ✅ terminada.
+
+---
+
+### Etapa 4 — Notificaciones por email y deploy (CU8 y CU9)
+
+Los mails se mandan con **Nodemailer** por el SMTP de Gmail, desde la cuenta del complejo.
+Las credenciales van por variables de entorno (`GMAIL_USER` y `GMAIL_APP_PASSWORD`),
+nunca en el código. Cada mail tiene versión HTML (con los colores del logo) y versión de
+texto plano.
+
+#### CU9 — Aviso de nueva reserva al panel
+
+Cada reserva confirmada (desde la página pública o cargada por el admin) genera un mail a
+`ADMIN_NOTIFICATION_EMAIL` con la cancha, el día, el horario, el valor y los datos del
+cliente.
+
+- El aviso se **registra en `notificaciones` dentro de la misma transacción de la
+  reserva** (`tipo_notificacion = 'nueva_reserva'`, `enviado = false`): existe si y solo
+  si el turno se guardó.
+- El mail se manda **después de responderle al usuario** (con `after()` de Next.js), así la
+  reserva no se demora. Si sale bien, se marca `enviado = true`.
+- **Si el mail falla, la reserva no falla:** el error queda en el log, la notificación queda
+  con `enviado = false` y la próxima llamada del cron la reintenta (mientras el turno no
+  haya empezado).
+
+#### CU8 — Recordatorios de turnos
+
+La ruta `/api/recordatorios` la dispara [cron-job.org](https://cron-job.org) cada 15 minutos.
+
+- **Protegida por token:** hay que mandar `CRON_SECRET` en el header
+  `Authorization: Bearer <token>` (o como `?token=<token>`). Si falta o no coincide,
+  responde **401** y no hace nada. Si `CRON_SECRET` no está configurado, rechaza todo.
+- **Ventana configurable:** busca los turnos vigentes que empiezan entre
+  `RECORDATORIO_DESDE_MINUTOS` y `RECORDATORIO_HASTA_MINUTOS` desde la llamada (por
+  defecto, **entre 1 y 2 horas**). Como el cron corre cada 15 minutos, cada turno queda
+  dentro de la ventana en unas 4 llamadas.
+- A cada uno le manda un recordatorio **al cliente** (`usuarios.gmail`) y **al admin**, y los
+  registra en `notificaciones` (`tipo_notificacion = 'recordatorio'`). Si el cliente
+  responde el mail, la respuesta le llega al complejo.
+- **Sin duplicados**, aunque se llame muchas veces o dos llamadas coincidan:
+  - un índice único en `notificaciones` por (tipo, turno, destinatario) impide registrar
+    dos veces el mismo recordatorio (migración `drizzle/0004_notificaciones_unicas.sql`);
+  - antes de enviar, cada mail se "toma" con un `UPDATE` atómico que solo funciona si sigue
+    sin enviar: si dos procesos llegan a la vez, solo uno lo manda.
+- **Reintentos:** si un recordatorio falla, se vuelve a intentar en las próximas llamadas
+  (dejando al menos 5 minutos entre intentos) mientras el turno siga en la ventana. En
+  `fecha_envio` queda la hora del envío, o la del último intento si todavía no salió.
+- Los mails se mandan en paralelo y con la conexión reutilizada, así la ruta responde
+  rápido. Devuelve un resumen en JSON: turnos en la ventana, enviados y fallidos.
+
+Un turno reservado con menos de 1 hora de anticipación no recibe recordatorio (ya no entra
+en la ventana), pero sí genera el aviso de nueva reserva.
+
+#### Deploy en Vercel
+
+1. Importar el repositorio en Vercel (detecta Next.js solo; no hace falta configurar el
+   build).
+2. En **Settings → Environment Variables**, cargar: `DATABASE_URL`, `SESSION_SECRET`,
+   `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `ADMIN_NOTIFICATION_EMAIL` y `CRON_SECRET`
+   (opcionales: `RECORDATORIO_DESDE_MINUTOS` y `RECORDATORIO_HASTA_MINUTOS`). **No** cargar
+   `MAIL_SIMULADO` ni las `SEED_*`.
+3. Si la base de producción es distinta de la de desarrollo, aplicar las migraciones y el
+   seed apuntando a ella (`npm run db:migrate` y `npm run db:seed` con su `DATABASE_URL`).
+4. En cron-job.org, crear un cronjob:
+   - **URL:** `https://<tu-dominio>/api/recordatorios`
+   - **Horario:** cada 15 minutos.
+   - **Método:** GET.
+   - **Header:** `Authorization` = `Bearer <el mismo valor de CRON_SECRET>`
+     (en *Advanced → Headers*).
+   - Conviene activar el aviso por mail de cron-job.org si la ejecución falla.
+
+#### Verificación realizada
+
+- Prueba automática contra la base real (27 comprobaciones), con los mails simulados:
+  - La reserva registra el aviso pendiente; con Gmail sin configurar el envío falla pero
+    la reserva no, y queda `enviado = false` con el intento registrado.
+  - No se reintenta antes de 5 minutos; después, el cron reintenta y sale.
+  - Solo entra el turno que empieza dentro de la ventana: uno anterior, uno posterior y
+    uno cancelado no reciben recordatorio. Recordatorio al cliente y al admin.
+  - Segunda llamada: no manda nada ni crea filas nuevas. **Tres llamadas simultáneas:**
+    cada recordatorio se manda una sola vez.
+  - Ventana por variables (y vuelta a la de por defecto si los valores son inválidos).
+  - Plantillas: los datos del cliente se escapan en el HTML.
+  - Ruta: sin token, con token incorrecto (query o header) y sin `CRON_SECRET` → 401; con
+    el token correcto por header o por query → 200 con el resumen.
+- Se volvieron a correr las pruebas de las etapas anteriores: torneos y finanzas sin fallas.
+  En la de turnos, la única falla es de la propia prueba: espera un nombre fijo para el
+  ganador de las 6 reservas simultáneas, que es al azar (el sistema dejó entrar una sola,
+  como corresponde).
+- `npm run build` sin errores ni advertencias; `npm run typecheck` y `npm run lint` sin
+  errores.
 - Los datos de prueba se borraron de la base al terminar.
 
 **Estado:** ✅ terminada.

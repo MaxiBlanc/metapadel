@@ -344,12 +344,15 @@ export const notificaciones = pgTable(
     tipoNotificacion: text("tipo_notificacion").$type<TipoNotificacion>().notNull(),
     destinatario: text("destinatario").notNull(),
     turnoId: integer("turno_id").references(() => turnos.id, { onDelete: "set null" }),
-    /** Cuándo se envió (o se debe enviar, en el caso de recordatorios). */
+    /** Cuándo se envió; si todavía no se pudo enviar, cuándo fue el último intento (null = ninguno). */
     fechaEnvio: timestamp("fecha_envio", { withTimezone: true }),
     enviado: boolean("enviado").notNull().default(false),
   },
   (t) => [
     index("notificaciones_pendientes_idx").on(t.enviado, t.fechaEnvio),
+    // Una sola notificación de cada tipo por turno y destinatario: así un recordatorio
+    // nunca se manda dos veces aunque el cron llame varias veces o en paralelo.
+    uniqueIndex("notificaciones_unica_idx").on(t.tipoNotificacion, t.turnoId, t.destinatario),
     check("notificaciones_tipo_check", enLista(t.tipoNotificacion, TIPOS_NOTIFICACION)),
   ],
 );
