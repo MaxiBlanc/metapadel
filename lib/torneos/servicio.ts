@@ -22,9 +22,9 @@ import {
 } from "@/lib/db/schema";
 import { ErrorDeNegocio } from "@/lib/errores";
 import { NOMBRE_CANCHA } from "@/lib/turnos/config";
-import { buscarFranja, esFechaValida, fechaCorta, fechaLarga, yaPaso } from "@/lib/turnos/horarios";
+import { buscarFranja, esFechaValida, fechaCorta, fechaLarga, hoy, yaPaso } from "@/lib/turnos/horarios";
 import { bloquearCancha, buscarConflicto } from "@/lib/turnos/servicio";
-import { ESTADOS_ANTES_DEL_FIXTURE, NOMBRE_ESTADO_TORNEO } from "./config";
+import { ESTADOS_ANTES_DEL_FIXTURE, MAX_EQUIPOS_POR_TORNEO, NOMBRE_ESTADO_TORNEO, recibeSolicitudes } from "./config";
 import {
   armarCuadro,
   type ConfigFormato,
@@ -161,27 +161,52 @@ export async function reprogramarCantidad(id: number, cantidad: number) {
 // 2. Inscribir equipos
 // ---------------------------------------------------------------------------
 
-export async function inscribirEquipo(torneoId: number, datos: DatosEquipo) {
+/**
+ * Un jugador no puede estar en dos equipos del mismo torneo (los rechazados no cuentan).
+ * Devuelve el primer jugador repetido, si hay.
+ */
+async function jugadorEnOtroEquipo(tx: Tx, torneoId: number, dnis: string[]) {
+  const [repetido] = await tx
+    .select({ dni: jugadores.dni, equipo: equipos.nombreEquipo })
+    .from(jugadores)
+    .innerJoin(equipos, eq(equipos.id, jugadores.equipoId))
+    .innerJoin(inscripciones, eq(inscripciones.equipoId, equipos.id))
+    .where(
+      and(
+        eq(inscripciones.torneoId, torneoId),
+        ne(inscripciones.estado, "rechazada"),
+        inArray(jugadores.dni, dnis),
+      ),
+    )
+    .limit(1);
+  return repetido;
+}
+
+/**
+ * Inscribe un equipo, que queda pendiente hasta que el admin lo acepte o lo rechace.
+ * origen "admin": lo carga el admin desde el panel. "publico": es una solicitud desde la web.
+ */
+export async function inscribirEquipo(torneoId: number, datos: DatosEquipo, origen: "admin" | "publico") {
   await enTransaccion(async (tx) => {
     const torneo = await torneoBloqueado(tx, torneoId);
-    exigirEstado(torneo, ["inscripcion_abierta"], "inscribir equipos");
+    if (origen === "publico") {
+      if (!recibeSolicitudes(torneo, hoy())) throw new ErrorDeNegocio("La inscripción de este torneo está cerrada.");
+      const vigentes = await tx
+        .select({ id: inscripciones.id })
+        .from(inscripciones)
+        .where(and(eq(inscripciones.torneoId, torneoId), ne(inscripciones.estado, "rechazada")));
+      if (vigentes.length >= MAX_EQUIPOS_POR_TORNEO) {
+        throw new ErrorDeNegocio("El torneo ya recibió el máximo de solicitudes.");
+      }
+    } else {
+      exigirEstado(torneo, ["inscripcion_abierta"], "inscribir equipos");
+    }
 
-    // Un jugador no puede estar en dos equipos del mismo torneo (salvo que lo hayan rechazado).
-    const enOtroEquipo = await tx
-      .select({ dni: jugadores.dni, equipo: equipos.nombreEquipo })
-      .from(jugadores)
-      .innerJoin(equipos, eq(equipos.id, jugadores.equipoId))
-      .innerJoin(inscripciones, eq(inscripciones.equipoId, equipos.id))
-      .where(
-        and(
-          eq(inscripciones.torneoId, torneoId),
-          ne(inscripciones.estado, "rechazada"),
-          inArray(jugadores.dni, datos.jugadores.map((j) => j.dni)),
-        ),
-      );
-    if (enOtroEquipo.length > 0) {
-      const { dni, equipo } = enOtroEquipo[0];
-      throw new ErrorDeNegocio(`El jugador con DNI ${dni} ya está inscripto en este torneo con el equipo "${equipo}".`);
+    const repetido = await jugadorEnOtroEquipo(tx, torneoId, datos.jugadores.map((j) => j.dni));
+    if (repetido) {
+      // En la web no se dice en qué equipo está: es información de otras personas.
+      const conEquipo = origen === "admin" ? ` con el equipo "${repetido.equipo}"` : "";
+      throw new ErrorDeNegocio(`El jugador con DNI ${repetido.dni} ya está inscripto en este torneo${conEquipo}.`);
     }
 
     const [equipo] = await tx
@@ -194,7 +219,7 @@ export async function inscribirEquipo(torneoId: number, datos: DatosEquipo) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. Cerrar la inscripción y evaluar
+// 3. Evaluar las solicitudes y cerrar la inscripción
 // ---------------------------------------------------------------------------
 
 export async function cerrarInscripcion(id: number) {
@@ -213,12 +238,24 @@ export async function reabrirInscripcion(id: number) {
   });
 }
 
+/** Aceptar o rechazar un equipo: se puede en cualquier momento antes de generar el fixture. */
 export async function evaluarInscripcion(inscripcionId: number, estado: "aceptada" | "rechazada") {
   await enTransaccion(async (tx) => {
-    const [inscripcion] = await tx.select().from(inscripciones).where(eq(inscripciones.id, inscripcionId));
-    if (!inscripcion) throw new ErrorDeNegocio("La inscripción no existe.");
-    const torneo = await torneoBloqueado(tx, inscripcion.torneoId);
-    exigirEstado(torneo, ["inscripcion_cerrada"], "evaluar inscripciones (primero cerrá la inscripción)");
+    const buscar = () => tx.select().from(inscripciones).where(eq(inscripciones.id, inscripcionId));
+    const [previa] = await buscar();
+    if (!previa) throw new ErrorDeNegocio("La inscripción no existe.");
+    const torneo = await torneoBloqueado(tx, previa.torneoId);
+    exigirEstado(torneo, ESTADOS_ANTES_DEL_FIXTURE, "evaluar inscripciones");
+
+    // Si se acepta un equipo rechazado, sus jugadores pueden haberse anotado después en otro.
+    const [inscripcion] = await buscar();
+    if (estado === "aceptada" && inscripcion.estado === "rechazada") {
+      const propios = await tx.select({ dni: jugadores.dni }).from(jugadores).where(eq(jugadores.equipoId, inscripcion.equipoId));
+      const repetido = await jugadorEnOtroEquipo(tx, torneo.id, propios.map((j) => j.dni));
+      if (repetido) {
+        throw new ErrorDeNegocio(`El jugador con DNI ${repetido.dni} ya está en este torneo con el equipo "${repetido.equipo}".`);
+      }
+    }
     await tx.update(inscripciones).set({ estado }).where(eq(inscripciones.id, inscripcionId));
   });
 }

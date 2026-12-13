@@ -3,7 +3,7 @@ import "server-only";
 import { desc, eq } from "drizzle-orm";
 import { db } from "@/lib/db";
 import { avisos, torneos } from "@/lib/db/schema";
-import { ESTADOS_PUBLICOS } from "@/lib/torneos/config";
+import { ESTADOS_CON_FIXTURE_PUBLICO } from "@/lib/torneos/config";
 
 /** Avisos del más nuevo al más viejo, con el torneo vinculado (si lo hay). */
 async function listar(soloActivos: boolean, limite?: number) {
@@ -21,7 +21,7 @@ async function listar(soloActivos: boolean, limite?: number) {
   return filas.map(({ aviso, torneo }) => ({
     ...aviso,
     torneo: torneo?.id
-      ? { id: torneo.id, nombre: torneo.nombre, publico: ESTADOS_PUBLICOS.includes(torneo.estado!) }
+      ? { id: torneo.id, nombre: torneo.nombre, publico: ESTADOS_CON_FIXTURE_PUBLICO.includes(torneo.estado!) }
       : null,
   }));
 }

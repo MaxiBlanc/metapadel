@@ -414,8 +414,10 @@ Inscripción abierta → Inscripción cerrada → Fixture generado → Publicado
 2. **Inscribir equipos:** nombre, teléfono, categoría y al menos 2 jugadores (DNI de 8
    números y nombre). Cada equipo queda *pendiente*. Un mismo DNI no puede estar dos veces
    en el equipo ni en dos equipos del mismo torneo.
-3. **Cerrar la inscripción y evaluar:** con el botón "Cerrar inscripción" el admin pasa a
-   aceptar o rechazar cada equipo. Si al terminar hay menos aceptados que los previstos,
+   Los puede cargar el admin o los puede solicitar cualquiera desde la web (ver
+   "Solicitud de inscripción desde la web", al final).
+3. **Evaluar y cerrar la inscripción:** el admin acepta o rechaza cada equipo en cualquier
+   momento antes del fixture, y cierra la inscripción cuando está completo. Si al terminar hay menos aceptados que los previstos,
    se muestra un aviso con tres opciones: cambiar la cantidad prevista, reabrir la
    inscripción o seguir igual.
 4. **Elegir el formato:**
@@ -452,10 +454,11 @@ Inscripción abierta → Inscripción cerrada → Fixture generado → Publicado
 
 #### Página pública (CU11)
 
-- `/torneos`: lista de los torneos publicados o finalizados.
+- `/torneos`: lista de los torneos, desde que se abre la inscripción.
 - `/torneos/<id>`: tablas de cada grupo, partidos con fecha y hora ("Horario a confirmar"
   si todavía no tienen), cuadro de eliminación por rondas, resultados y el campeón cuando
-  termina. Los torneos que no están publicados no se pueden ver (página no encontrada).
+  termina. Hasta que se publica el fixture, se ven los datos del torneo y los equipos
+  confirmados.
 - Se agregó el enlace "Torneos" en el encabezado público.
 
 #### Cambios en la base de datos
@@ -694,3 +697,30 @@ en la ventana), pero sí genera el aviso de nueva reserva.
 - Los datos de prueba se borraron de la base al terminar.
 
 **Estado:** ✅ terminada.
+
+---
+
+### Mejora — Solicitud de inscripción a torneos desde la web
+
+Antes los torneos aparecían en la web recién al publicar el fixture y solo el admin podía
+inscribir equipos. Ahora:
+
+- Un torneo se ve en `/torneos` **desde que se crea**, con el botón "Inscribir equipo"
+  (`/torneos/<id>/inscribir`) mientras la inscripción está abierta.
+- La solicitud queda **pendiente** hasta que el admin la **acepta o rechaza** en el panel. Ya
+  no hace falta cerrar la inscripción para evaluar. En el listado del panel se ve cuántas hay
+  "para evaluar".
+- En la web se muestran solo los **nombres de los equipos aceptados**, nunca teléfonos ni DNI.
+  El fixture se sigue viendo recién al publicarlo.
+- Si la fecha del torneo ya pasó y la inscripción sigue abierta, el torneo no se ve en la web
+  y el panel avisa que hay que cambiar la fecha.
+- Un equipo rechazado no se puede volver a aceptar si alguno de sus jugadores ya está en otro
+  equipo del torneo.
+
+No hizo falta cambiar la base de datos. Código: `lib/torneos/acciones-publicas.ts` (acción
+pública) y `inscribirEquipo` / `evaluarInscripcion` en `lib/torneos/servicio.ts`.
+
+**Verificación:** 17 comprobaciones automáticas contra la base real (solicitud, aprobación,
+rechazo, DNI repetido, inscripción cerrada, fecha pasada, fixture sin publicar), la prueba de
+torneos de la Etapa 2 sin fallas, y el formulario público probado en el navegador con vista de
+celular. Los datos de prueba se borraron.

@@ -11,7 +11,12 @@ import { EtiquetaEstado } from "@/components/torneos/etiqueta-estado";
 import { VistaFixture } from "@/components/torneos/vista-fixture";
 import { Aviso, BotonLink, clasesInput, Tarjeta, Titulo } from "@/components/ui";
 import * as acciones from "@/lib/torneos/acciones";
-import { ESTADOS_ANTES_DEL_FIXTURE, NOMBRE_ESTADO_INSCRIPCION, NOMBRE_FORMATO } from "@/lib/torneos/config";
+import {
+  ESTADOS_ANTES_DEL_FIXTURE,
+  NOMBRE_ESTADO_INSCRIPCION,
+  NOMBRE_FORMATO,
+  recibeSolicitudes,
+} from "@/lib/torneos/config";
 import { type InscripcionVista, obtenerTorneoAdmin, type PartidoVista } from "@/lib/torneos/consultas";
 import { contarPartidos, tablaDeGrupo, validarConfig } from "@/lib/torneos/fixture";
 import { NOMBRE_CANCHA } from "@/lib/turnos/config";
@@ -171,7 +176,7 @@ function SeccionInscripciones({ datos, pendientes, aceptados }: { datos: Datos; 
               </BotonLink>
               <BotonConfirmar
                 accion={acciones.cerrarInscripcionAccion.bind(null, torneo.id)}
-                confirmacion="¿Cerrar la inscripción? Después vas a poder aceptar o rechazar a los equipos."
+                confirmacion="¿Cerrar la inscripción? No se van a poder anotar más equipos, ni desde la web ni desde el panel."
                 variante="acento"
               >
                 Cerrar inscripción
@@ -190,11 +195,20 @@ function SeccionInscripciones({ datos, pendientes, aceptados }: { datos: Datos; 
         </div>
       </div>
 
-      {abierta && inscripciones.length > 0 && (
-        <p className="mb-3 text-xs text-navy-700/60">
-          Los equipos se aceptan o rechazan después de cerrar la inscripción.
-        </p>
-      )}
+      {abierta &&
+        (recibeSolicitudes(torneo, hoy()) ? (
+          <p className="mb-3 text-xs text-navy-700/60">
+            El torneo se ve en la web y cualquiera puede solicitar la inscripción. Los equipos participan recién cuando
+            los aceptás.
+          </p>
+        ) : (
+          <div className="mb-4">
+            <Aviso tipo="advertencia">
+              La fecha del torneo ya pasó, por eso no se ve en la web. Para recibir inscripciones, cambiala en
+              &quot;Datos del torneo&quot;.
+            </Aviso>
+          </div>
+        ))}
 
       {cerrada && pendientes === 0 && aceptados < prevista && (
         <div className="mb-4 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
@@ -226,7 +240,7 @@ function SeccionInscripciones({ datos, pendientes, aceptados }: { datos: Datos; 
       ) : (
         <ul className="divide-y divide-mist-200 rounded-xl border border-mist-200">
           {inscripciones.map((i) => (
-            <FilaInscripcion key={i.id} inscripcion={i} evaluable={cerrada} />
+            <FilaInscripcion key={i.id} inscripcion={i} evaluable={abierta || cerrada} />
           ))}
         </ul>
       )}

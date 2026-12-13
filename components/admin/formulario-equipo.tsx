@@ -11,8 +11,19 @@ type Accion = (prev: EstadoFormularioEquipo, formData: FormData) => Promise<Esta
 let siguienteId = 0;
 const filaVacia = () => ({ id: siguienteId++, dni: "", nombre: "" });
 
-/** Inscripción de un equipo con sus jugadores (mínimo 2). */
-export function FormularioEquipo({ accion, urlVolver }: { accion: Accion; urlVolver: string }) {
+/**
+ * Inscripción de un equipo con sus jugadores (mínimo 2). La usan el panel (inscribe el
+ * admin) y la página pública (`esSolicitud`: queda pendiente de aprobación).
+ */
+export function FormularioEquipo({
+  accion,
+  urlVolver,
+  esSolicitud = false,
+}: {
+  accion: Accion;
+  urlVolver: string;
+  esSolicitud?: boolean;
+}) {
   const [estado, ejecutar, enviando] = useActionState(accion, undefined);
   const [filas, setFilas] = useState(() =>
     Array.from({ length: MIN_JUGADORES_POR_EQUIPO }, filaVacia),
@@ -22,6 +33,20 @@ export function FormularioEquipo({ accion, urlVolver }: { accion: Accion; urlVol
 
   const actualizar = (id: number, campo: "dni" | "nombre", valor: string) =>
     setFilas((actual) => actual.map((f) => (f.id === id ? { ...f, [campo]: valor } : f)));
+
+  if (estado?.ok) {
+    return (
+      <div className="space-y-4">
+        <Aviso tipo="exito">
+          <strong>¡Solicitud enviada!</strong> El complejo la va a revisar. Cuando la apruebe, tu equipo va a aparecer
+          en la lista de equipos confirmados del torneo.
+        </Aviso>
+        <Link href={urlVolver} className={clasesBoton("secundario")}>
+          Volver al torneo
+        </Link>
+      </div>
+    );
+  }
 
   return (
     <form action={ejecutar} className="space-y-6" noValidate>
@@ -61,7 +86,7 @@ export function FormularioEquipo({ accion, urlVolver }: { accion: Accion; urlVol
       <fieldset className="space-y-3">
         <legend className="mb-3 font-display text-lg font-bold text-navy-900">Jugadores</legend>
         {filas.map((f, i) => (
-          <div key={f.id} className="grid grid-cols-[2rem_9rem_1fr_auto] items-center gap-2">
+          <div key={f.id} className="grid grid-cols-[1.5rem_1fr_auto] items-center gap-2 sm:grid-cols-[2rem_9rem_1fr_auto]">
             <span className="text-sm text-navy-700/50">{i + 1}.</span>
             <input
               name="jugadorDni"
@@ -79,7 +104,8 @@ export function FormularioEquipo({ accion, urlVolver }: { accion: Accion; urlVol
               aria-label={`Nombre del jugador ${i + 1}`}
               value={f.nombre}
               onChange={(e) => actualizar(f.id, "nombre", e.target.value)}
-              className={clasesInput}
+              // En el celular, el nombre va debajo del DNI.
+              className={`${clasesInput} col-[2/4] row-[2] sm:col-auto sm:row-auto`}
             />
             <button
               type="button"
@@ -107,7 +133,7 @@ export function FormularioEquipo({ accion, urlVolver }: { accion: Accion; urlVol
 
       <div className="flex flex-wrap gap-3">
         <Boton type="submit" disabled={enviando}>
-          {enviando ? "Inscribiendo…" : "Inscribir equipo"}
+          {enviando ? "Enviando…" : esSolicitud ? "Enviar solicitud" : "Inscribir equipo"}
         </Boton>
         <Link href={urlVolver} className={clasesBoton("secundario")}>
           Volver

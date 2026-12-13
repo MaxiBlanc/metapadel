@@ -47,6 +47,11 @@ export default async function TorneosPage() {
                 </div>
                 <p className="mt-3 text-sm text-navy-800">
                   {t.inscriptos} inscriptos · {t.aceptados} aceptados · {t.cantidadEquiposPrevista} previstos
+                  {t.pendientes > 0 && (
+                    <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
+                      {t.pendientes} para evaluar
+                    </span>
+                  )}
                 </p>
               </Tarjeta>
             </Link>

@@ -11,9 +11,9 @@ import * as servicio from "./servicio";
 import {
   type ErroresEquipo,
   type ErroresTorneo,
-  leerJugadores,
   validarEquipo,
   validarTorneo,
+  valoresEquipo,
 } from "./validacion";
 
 export type EstadoAccion = { error?: string; ok?: string } | undefined;
@@ -90,6 +90,8 @@ export async function reprogramarCantidadAccion(torneoId: number, _prev: EstadoA
 
 export type EstadoFormularioEquipo =
   | {
+      /** Solo en la web: la solicitud se envió bien. */
+      ok?: boolean;
       error?: string;
       errores?: ErroresEquipo;
       valores?: { nombre: string; telefono: string; categoria: string; jugadores: { dni: string; nombre: string }[] };
@@ -102,16 +104,11 @@ export async function inscribirEquipoAccion(
   formData: FormData,
 ): Promise<EstadoFormularioEquipo> {
   await requireAdmin();
-  const valores = {
-    nombre: leerTexto(formData, "nombre"),
-    telefono: leerTexto(formData, "telefono"),
-    categoria: leerTexto(formData, "categoria"),
-    jugadores: leerJugadores(formData),
-  };
+  const valores = valoresEquipo(formData);
   const validacion = validarEquipo(formData);
   if (!validacion.ok) return { errores: validacion.errores, valores };
   try {
-    await servicio.inscribirEquipo(torneoId, validacion.datos);
+    await servicio.inscribirEquipo(torneoId, validacion.datos, "admin");
   } catch (error) {
     return { error: mensajeDeError(error), valores };
   }

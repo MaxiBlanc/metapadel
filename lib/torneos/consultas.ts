@@ -1,6 +1,6 @@
 /** Consultas de lectura de torneos (panel y página pública). */
 import "server-only";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, ne, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   avisos,
@@ -12,8 +12,8 @@ import {
   type TipoCancha,
   torneos,
 } from "@/lib/db/schema";
-import { normalizarHora } from "@/lib/turnos/horarios";
-import { ESTADOS_PUBLICOS } from "./config";
+import { hoy, normalizarHora } from "@/lib/turnos/horarios";
+import { ESTADOS_CON_FIXTURE_PUBLICO } from "./config";
 import { etiquetasDePartidos } from "./fixture";
 
 export type Torneo = typeof torneos.$inferSelect;
@@ -62,16 +62,20 @@ export async function listarTorneos() {
       tipoCancha,
       inscriptos: propias.filter((c) => c.estado !== "rechazada").length,
       aceptados: propias.filter((c) => c.estado === "aceptada").length,
+      pendientes: propias.filter((c) => c.estado === "pendiente").length,
     };
   });
 }
+
+/** En la web se ven todos los torneos, salvo los que siguen con la inscripción abierta y ya pasó la fecha. */
+const visibleEnLaWeb = () => or(ne(torneos.estado, "inscripcion_abierta"), gte(torneos.fechaTorneo, hoy()));
 
 export async function listarTorneosPublicos() {
   return db
     .select({ torneo: torneos, tipoCancha: canchas.tipoCancha })
     .from(torneos)
     .innerJoin(canchas, eq(canchas.id, torneos.canchaId))
-    .where(inArray(torneos.estado, ESTADOS_PUBLICOS))
+    .where(visibleEnLaWeb())
     .orderBy(desc(torneos.fechaTorneo));
 }
 
@@ -182,13 +186,33 @@ export async function obtenerTorneoAdmin(id: number) {
   return { torneo: fila.torneo, tipoCancha: fila.tipoCancha as TipoCancha, inscripciones: lista, partidos: listaPartidos, aviso };
 }
 
-/** Torneo para la página pública: solo si está publicado o finalizado. */
+/**
+ * Torneo para la página pública. El fixture solo se incluye si ya se publicó, y de los
+ * equipos aceptados se muestra únicamente el nombre (nunca teléfonos ni DNI).
+ */
 export async function obtenerTorneoPublico(id: number) {
+  if (!Number.isSafeInteger(id)) return undefined;
   const [fila] = await db
     .select({ torneo: torneos, tipoCancha: canchas.tipoCancha })
     .from(torneos)
     .innerJoin(canchas, eq(canchas.id, torneos.canchaId))
-    .where(and(eq(torneos.id, id), inArray(torneos.estado, ESTADOS_PUBLICOS)));
+    .where(and(eq(torneos.id, id), visibleEnLaWeb()));
   if (!fila) return undefined;
-  return { torneo: fila.torneo, tipoCancha: fila.tipoCancha as TipoCancha, partidos: await obtenerPartidos(id) };
+  const fixturePublicado = ESTADOS_CON_FIXTURE_PUBLICO.includes(fila.torneo.estado);
+  const [listaPartidos, equiposAceptados] = await Promise.all([
+    fixturePublicado ? obtenerPartidos(id) : [],
+    db
+      .select({ id: equipos.id, nombre: equipos.nombreEquipo })
+      .from(inscripciones)
+      .innerJoin(equipos, eq(equipos.id, inscripciones.equipoId))
+      .where(and(eq(inscripciones.torneoId, id), eq(inscripciones.estado, "aceptada")))
+      .orderBy(asc(equipos.nombreEquipo)),
+  ]);
+  return {
+    torneo: fila.torneo,
+    tipoCancha: fila.tipoCancha as TipoCancha,
+    fixturePublicado,
+    partidos: listaPartidos,
+    equiposAceptados,
+  };
 }

@@ -57,6 +57,16 @@ export function leerJugadores(formData: FormData): Jugador[] {
     .filter((j) => j.dni || j.nombre); // las filas vacías se ignoran
 }
 
+/** Lo que escribió la persona, para no perderlo si hay un error. */
+export function valoresEquipo(formData: FormData): DatosEquipo {
+  return {
+    nombre: leerTexto(formData, "nombre"),
+    telefono: leerTexto(formData, "telefono"),
+    categoria: leerTexto(formData, "categoria"),
+    jugadores: leerJugadores(formData),
+  };
+}
+
 export function validarEquipo(formData: FormData):
   | { ok: true; datos: DatosEquipo }
   | { ok: false; errores: ErroresEquipo } {
@@ -67,9 +77,11 @@ export function validarEquipo(formData: FormData):
   const errores: ErroresEquipo = {};
 
   if (nombre.length < 2) errores.nombre = "Ingresá el nombre del equipo.";
+  else if (nombre.length > 60) errores.nombre = "El nombre es muy largo (máximo 60 letras).";
   if (!telefono) errores.telefono = "Ingresá un teléfono de contacto.";
   else if (!telefonoValido(telefono)) errores.telefono = "Ingresá un teléfono válido (con código de área).";
   if (!categoria) errores.categoria = "Indicá la categoría.";
+  else if (categoria.length > 40) errores.categoria = "La categoría es muy larga (máximo 40 letras).";
 
   if (jugadores.length < MIN_JUGADORES_POR_EQUIPO) {
     errores.jugadores = `El equipo tiene que tener al menos ${MIN_JUGADORES_POR_EQUIPO} jugadores.`;
@@ -82,6 +94,7 @@ export function validarEquipo(formData: FormData):
     const repetido = dnis.find((d, i) => dnis.indexOf(d) !== i);
     if (incompleto) errores.jugadores = "Completá el DNI y el nombre de cada jugador.";
     else if (dniInvalido) errores.jugadores = `El DNI "${dniInvalido.dni}" no es válido: tiene que tener 8 números, sin puntos.`;
+    else if (jugadores.some((j) => j.nombre.length > 80)) errores.jugadores = "Hay un nombre de jugador muy largo (máximo 80 letras).";
     else if (repetido) errores.jugadores = `El DNI ${repetido} está repetido en el equipo.`;
   }
 

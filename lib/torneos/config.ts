@@ -20,8 +20,8 @@ export const NOMBRE_ESTADO_INSCRIPCION: Record<EstadoInscripcion, string> = {
   rechazada: "Rechazada",
 };
 
-/** Estados en los que el torneo se ve en la página pública. */
-export const ESTADOS_PUBLICOS: EstadoTorneo[] = ["publicado", "finalizado"];
+/** Estados en los que el fixture se ve en la página pública (antes, solo se ven los datos del torneo). */
+export const ESTADOS_CON_FIXTURE_PUBLICO: EstadoTorneo[] = ["publicado", "finalizado"];
 
 /** Estados en los que todavía se pueden cambiar los datos y el formato del torneo. */
 export const ESTADOS_ANTES_DEL_FIXTURE: EstadoTorneo[] = ["inscripcion_abierta", "inscripcion_cerrada"];
@@ -29,3 +29,8 @@ export const ESTADOS_ANTES_DEL_FIXTURE: EstadoTorneo[] = ["inscripcion_abierta",
 export const MIN_JUGADORES_POR_EQUIPO = 2;
 export const MAX_JUGADORES_POR_EQUIPO = 12;
 export const MAX_EQUIPOS_POR_TORNEO = 64;
+
+/** La web acepta solicitudes si la inscripción está abierta y la fecha del torneo no pasó. */
+export function recibeSolicitudes(torneo: { estado: EstadoTorneo; fechaTorneo: string }, hoy: string): boolean {
+  return torneo.estado === "inscripcion_abierta" && torneo.fechaTorneo >= hoy;
+}
