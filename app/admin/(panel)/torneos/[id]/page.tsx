@@ -13,6 +13,7 @@ import { Aviso, BotonLink, clasesInput, Tarjeta, Titulo } from "@/components/ui"
 import * as acciones from "@/lib/torneos/acciones";
 import {
   ESTADOS_ANTES_DEL_FIXTURE,
+  esIndividual,
   NOMBRE_ESTADO_INSCRIPCION,
   NOMBRE_FORMATO,
   recibeSolicitudes,
@@ -81,7 +82,9 @@ export default async function TorneoPage({ params, searchParams }: PageProps<"/a
               accion={acciones.editarTorneoAccion.bind(null, torneo.id)}
               hoy={hoy()}
               canchas={canchas.map((c) => ({ id: c.id, nombre: NOMBRE_CANCHA[c.tipoCancha] }))}
+              tipoBloqueado={inscripciones.length > 0}
               inicial={{
+                tipo: torneo.formato === "americano" ? "americano" : "equipos",
                 nombre: torneo.nombreTorneo,
                 fecha: torneo.fechaTorneo,
                 canchaId: torneo.canchaId,
@@ -95,7 +98,17 @@ export default async function TorneoPage({ params, searchParams }: PageProps<"/a
 
       <SeccionInscripciones datos={datos} pendientes={pendientes} aceptados={aceptados} />
 
-      {antesDelFixture && (
+      {antesDelFixture && torneo.formato === "americano" && (
+        <Paso numero={2} titulo="Formato del torneo">
+          <p className="text-sm text-navy-800">
+            <strong>Americano:</strong> 8 jugadores, 7 rondas de 2 partidos (14 en total). Cada jugador forma pareja una
+            vez con cada uno de los otros y se enfrenta 2 veces con cada rival. Los lugares se sortean al generar el
+            fixture.
+          </p>
+        </Paso>
+      )}
+
+      {antesDelFixture && torneo.formato !== "americano" && (
         <Paso numero={2} titulo="Formato del torneo">
           <FormularioFormato
             accion={acciones.definirFormatoAccion.bind(null, torneo.id)}
@@ -161,6 +174,8 @@ function SeccionInscripciones({ datos, pendientes, aceptados }: { datos: Datos; 
   const abierta = torneo.estado === "inscripcion_abierta";
   const cerrada = torneo.estado === "inscripcion_cerrada";
   const prevista = torneo.cantidadEquiposPrevista;
+  const individual = esIndividual(torneo);
+  const unidad = individual ? "jugadores" : "equipos";
 
   return (
     <Paso numero={1} titulo="Inscripciones">
@@ -172,11 +187,11 @@ function SeccionInscripciones({ datos, pendientes, aceptados }: { datos: Datos; 
           {abierta && (
             <>
               <BotonLink href={`/admin/torneos/${torneo.id}/inscribir`} chico>
-                Inscribir equipo
+                {individual ? "Inscribir jugador" : "Inscribir equipo"}
               </BotonLink>
               <BotonConfirmar
                 accion={acciones.cerrarInscripcionAccion.bind(null, torneo.id)}
-                confirmacion="¿Cerrar la inscripción? No se van a poder anotar más equipos, ni desde la web ni desde el panel."
+                confirmacion="¿Cerrar la inscripción? No se van a poder anotar más inscriptos, ni desde la web ni desde el panel."
                 variante="acento"
               >
                 Cerrar inscripción
@@ -198,8 +213,8 @@ function SeccionInscripciones({ datos, pendientes, aceptados }: { datos: Datos; 
       {abierta &&
         (recibeSolicitudes(torneo, hoy()) ? (
           <p className="mb-3 text-xs text-navy-700/60">
-            El torneo se ve en la web y cualquiera puede solicitar la inscripción. Los equipos participan recién cuando
-            los aceptás.
+            El torneo se ve en la web y cualquiera puede solicitar la inscripción. Los {unidad} participan recién
+            cuando los aceptás.
           </p>
         ) : (
           <div className="mb-4">
@@ -210,7 +225,16 @@ function SeccionInscripciones({ datos, pendientes, aceptados }: { datos: Datos; 
           </div>
         ))}
 
-      {cerrada && pendientes === 0 && aceptados < prevista && (
+      {cerrada && pendientes === 0 && individual && aceptados !== prevista && (
+        <div className="mb-4">
+          <Aviso tipo="advertencia">
+            Hay {aceptados} jugadores aceptados y el americano necesita exactamente {prevista}. Reabrí la inscripción
+            para sumar jugadores, o rechazá a los que sobran.
+          </Aviso>
+        </div>
+      )}
+
+      {cerrada && pendientes === 0 && !individual && aceptados < prevista && (
         <div className="mb-4 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
           <p>
             <strong>Hay {aceptados} equipos aceptados y estaban previstos {prevista}.</strong> Podés ajustar la cantidad
@@ -236,11 +260,11 @@ function SeccionInscripciones({ datos, pendientes, aceptados }: { datos: Datos; 
       )}
 
       {inscripciones.length === 0 ? (
-        <p className="text-sm text-navy-700/60">Todavía no hay equipos inscriptos.</p>
+        <p className="text-sm text-navy-700/60">Todavía no hay {unidad} inscriptos.</p>
       ) : (
         <ul className="divide-y divide-mist-200 rounded-xl border border-mist-200">
           {inscripciones.map((i) => (
-            <FilaInscripcion key={i.id} inscripcion={i} evaluable={abierta || cerrada} />
+            <FilaInscripcion key={i.id} inscripcion={i} evaluable={abierta || cerrada} individual={individual} />
           ))}
         </ul>
       )}
@@ -254,7 +278,15 @@ const COLOR_INSCRIPCION = {
   rechazada: "bg-red-50 text-red-700",
 };
 
-function FilaInscripcion({ inscripcion: i, evaluable }: { inscripcion: InscripcionVista; evaluable: boolean }) {
+function FilaInscripcion({
+  inscripcion: i,
+  evaluable,
+  individual,
+}: {
+  inscripcion: InscripcionVista;
+  evaluable: boolean;
+  individual: boolean;
+}) {
   return (
     <li className="flex flex-wrap items-start justify-between gap-3 p-3">
       <div className="min-w-0">
@@ -268,7 +300,9 @@ function FilaInscripcion({ inscripcion: i, evaluable }: { inscripcion: Inscripci
           Categoría {i.equipo.categoria} · Tel. {i.equipo.telefono}
         </p>
         <p className="text-sm text-navy-800">
-          {i.equipo.jugadores.map((j) => `${j.nombre} (DNI ${j.dni})`).join(" · ")}
+          {individual
+            ? `DNI ${i.equipo.jugadores[0]?.dni ?? "-"}`
+            : i.equipo.jugadores.map((j) => `${j.nombre} (DNI ${j.dni})`).join(" · ")}
         </p>
       </div>
       {evaluable && (
@@ -311,7 +345,7 @@ function SeccionGenerarFixture({ datos, aceptados }: { datos: Datos; aceptados: 
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-navy-800">
-            Con {aceptados} equipos se juegan <strong>{contarPartidos(config, aceptados)} partidos</strong>. Marcá los
+            Con {aceptados} {esIndividual(torneo) ? "jugadores" : "equipos"} se juegan <strong>{contarPartidos(config, aceptados)} partidos</strong>. Marcá los
             horarios de la cancha que quieras usar, en los días que quieras: los partidos se ubican en orden
             cronológico y esos horarios quedan bloqueados para reservas. Si marcás menos, el resto se programa después.
           </p>
@@ -392,7 +426,12 @@ function SeccionFixture({ datos }: { datos: Datos }) {
           clasificadosPorGrupo={torneo.clasificadosPorGrupo}
           accionesPartido={
             conResultados
-              ? (p) => <FormularioResultado partido={p} permiteEmpate={tipoCancha === "futbol" && p.fase === "grupos"} bloqueado={p.fase === "grupos" && eliminacionIniciada} />
+              ? (p) =>
+                  p.fase === "americano" ? (
+                    <FormularioResultadoAmericano partido={p} />
+                  ) : (
+                    <FormularioResultado partido={p} permiteEmpate={tipoCancha === "futbol" && p.fase === "grupos"} bloqueado={p.fase === "grupos" && eliminacionIniciada} />
+                  )
               : undefined
           }
         />
@@ -445,6 +484,46 @@ function FormularioResultado({
             </label>
           ))}
         </div>
+      </FormularioAccion>
+    </details>
+  );
+}
+
+/** Americano: los games de cada pareja (gana la que hizo más; no hay empates). */
+function FormularioResultadoAmericano({ partido: p }: { partido: PartidoVista }) {
+  if (!p.fecha) return null;
+  const pareja = (a: PartidoVista["equipo1"], b: PartidoVista["companero1"]) => `${a?.nombre} y ${b?.nombre}`;
+  return (
+    <details className="mt-2 border-t border-mist-200 pt-2">
+      <summary className="cursor-pointer text-xs font-medium text-royal-600">
+        {p.resultado ? "Corregir resultado" : "Cargar resultado"}
+      </summary>
+      <FormularioAccion
+        accion={acciones.cargarResultadoAmericanoAccion.bind(null, p.id)}
+        textoBoton="Guardar"
+        chico
+        className="mt-2"
+      >
+        {(
+          [
+            ["games1", pareja(p.equipo1, p.companero1), p.games1],
+            ["games2", pareja(p.equipo2, p.companero2), p.games2],
+          ] as const
+        ).map(([campo, nombre, valor]) => (
+          <label key={campo} className="flex items-center justify-between gap-2 text-sm">
+            <span className="min-w-0 break-words text-navy-800">{nombre}</span>
+            <input
+              name={campo}
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={30}
+              defaultValue={valor ?? ""}
+              aria-label={`Games de ${nombre}`}
+              className={`${clasesInput.replace("w-full", "")} w-16 shrink-0 py-1.5 text-center`}
+            />
+          </label>
+        ))}
       </FormularioAccion>
     </details>
   );

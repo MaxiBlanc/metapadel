@@ -40,8 +40,8 @@ export const ESTADOS_TORNEO = [
 export const ESTADOS_INSCRIPCION = ["pendiente", "aceptada", "rechazada"] as const;
 export const TIPOS_MOVIMIENTO = ["ingreso", "egreso"] as const;
 export const TIPOS_NOTIFICACION = ["nueva_reserva", "recordatorio"] as const;
-export const FORMATOS_TORNEO = ["eliminacion_directa", "grupos_eliminacion"] as const;
-export const FASES_PARTIDO = ["grupos", "eliminacion"] as const;
+export const FORMATOS_TORNEO = ["eliminacion_directa", "grupos_eliminacion", "americano"] as const;
+export const FASES_PARTIDO = ["grupos", "eliminacion", "americano"] as const;
 
 export type TipoCancha = (typeof TIPOS_CANCHA)[number];
 export type EstadoTorneo = (typeof ESTADOS_TORNEO)[number];
@@ -114,6 +114,8 @@ export const turnos = pgTable(
     fechaTurno: date("fecha_turno").notNull(),
     horaInicio: time("hora_inicio").notNull(),
     horaFin: time("hora_fin").notNull(),
+    /** Precio de la cancha al momento de reservar: si después cambia, este turno no se ve afectado. */
+    precio: numeric("precio", { precision: 12, scale: 2, mode: "number" }).notNull(),
     /** true = vigente/reservado, false = cancelado */
     estado: boolean("estado").notNull().default(true),
     /** Momento en que se informó la cancelación (null si el turno sigue vigente). */
@@ -271,6 +273,15 @@ export const partidos = pgTable(
     // Los equipos pueden ser null en rondas que todavía no se jugaron (ej. "Semifinal 1").
     equipo1Id: integer("equipo1_id").references(() => equipos.id, { onDelete: "restrict" }),
     equipo2Id: integer("equipo2_id").references(() => equipos.id, { onDelete: "restrict" }),
+    /**
+     * Solo en el formato americano: cada "equipo" es un jugador y cada lado es una pareja.
+     * Lado 1 = equipo1 + compañero1, lado 2 = equipo2 + compañero2.
+     */
+    companero1Id: integer("companero1_id").references(() => equipos.id, { onDelete: "restrict" }),
+    companero2Id: integer("companero2_id").references(() => equipos.id, { onDelete: "restrict" }),
+    /** Solo en el formato americano: games de cada lado (desempatan la tabla). */
+    games1: integer("games1"),
+    games2: integer("games2"),
     fechaPartido: date("fecha_partido"),
     horaPartido: time("hora_partido"),
     resultado: text("resultado"),

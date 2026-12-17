@@ -4,9 +4,10 @@ import { notFound } from "next/navigation";
 import { FormularioEquipo } from "@/components/admin/formulario-equipo";
 import { Aviso, BotonLink, Tarjeta, Titulo } from "@/components/ui";
 import { inscribirEquipoAccion } from "@/lib/torneos/acciones";
+import { esIndividual } from "@/lib/torneos/config";
 import { obtenerTorneoAdmin } from "@/lib/torneos/consultas";
 
-export const metadata: Metadata = { title: "Inscribir equipo — Panel Meta Padel" };
+export const metadata: Metadata = { title: "Inscribir — Panel Meta Padel" };
 
 // Página del panel: depende de la sesión, se arma en cada pedido.
 export const instant = false;
@@ -22,7 +23,9 @@ export default async function InscribirEquipoPage({ params }: PageProps<"/admin/
 
   return (
     <div className="max-w-3xl">
-      <Titulo subtitulo={`Torneo ${torneo.nombreTorneo}`}>Inscribir equipo</Titulo>
+      <Titulo subtitulo={`Torneo ${torneo.nombreTorneo}`}>
+        {esIndividual(torneo) ? "Inscribir jugador" : "Inscribir equipo"}
+      </Titulo>
       {torneo.estado !== "inscripcion_abierta" ? (
         <div className="space-y-4">
           <Aviso tipo="info">La inscripción de este torneo está cerrada.</Aviso>
@@ -32,7 +35,11 @@ export default async function InscribirEquipoPage({ params }: PageProps<"/admin/
         </div>
       ) : (
         <Tarjeta>
-          <FormularioEquipo accion={inscribirEquipoAccion.bind(null, torneo.id)} urlVolver={volver} />
+          <FormularioEquipo
+            accion={inscribirEquipoAccion.bind(null, torneo.id)}
+            urlVolver={volver}
+            individual={esIndividual(torneo)}
+          />
         </Tarjeta>
       )}
     </div>

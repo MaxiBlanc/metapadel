@@ -1,6 +1,7 @@
 /** Validación de los formularios de torneos y equipos. */
 import { esFechaValida, hoy } from "@/lib/turnos/horarios";
 import { leerTexto, telefonoValido } from "@/lib/turnos/validacion";
+import { JUGADORES_AMERICANO } from "./fixture";
 import {
   MAX_EQUIPOS_POR_TORNEO,
   MAX_JUGADORES_POR_EQUIPO,
@@ -11,7 +12,11 @@ import {
 // Torneo
 // ---------------------------------------------------------------------------
 
+export type TipoTorneo = "equipos" | "americano";
+
 export type DatosTorneo = {
+  /** "americano": se anotan 8 jugadores sueltos. "equipos": eliminación o grupos (el formato se elige después). */
+  tipo: TipoTorneo;
   nombre: string;
   fecha: string;
   canchaId: number;
@@ -25,7 +30,9 @@ export function validarTorneo(formData: FormData):
   const nombre = leerTexto(formData, "nombre").replace(/\s+/g, " ");
   const fecha = leerTexto(formData, "fecha");
   const canchaId = Number(formData.get("canchaId"));
-  const cantidadPrevista = Number(formData.get("cantidadPrevista"));
+  const tipo: TipoTorneo = leerTexto(formData, "tipo") === "americano" ? "americano" : "equipos";
+  // En el americano siempre son 8 jugadores.
+  const cantidadPrevista = tipo === "americano" ? JUGADORES_AMERICANO : Number(formData.get("cantidadPrevista"));
   const errores: ErroresTorneo = {};
 
   if (nombre.length < 3) errores.nombre = "Ingresá el nombre del torneo.";
@@ -37,7 +44,7 @@ export function validarTorneo(formData: FormData):
   }
 
   if (Object.keys(errores).length > 0) return { ok: false, errores };
-  return { ok: true, datos: { nombre, fecha, canchaId, cantidadPrevista } };
+  return { ok: true, datos: { tipo, nombre, fecha, canchaId, cantidadPrevista } };
 }
 
 // ---------------------------------------------------------------------------
@@ -65,6 +72,35 @@ export function valoresEquipo(formData: FormData): DatosEquipo {
     categoria: leerTexto(formData, "categoria"),
     jugadores: leerJugadores(formData),
   };
+}
+
+/**
+ * Valida la inscripción. En el americano se anota un jugador solo: el formulario trae
+ * "modalidad=individual", su nombre y un único DNI; se guarda como un equipo de 1 jugador.
+ */
+export function validarInscripcion(formData: FormData) {
+  return formData.get("modalidad") === "individual" ? validarJugadorIndividual(formData) : validarEquipo(formData);
+}
+
+function validarJugadorIndividual(formData: FormData):
+  | { ok: true; datos: DatosEquipo }
+  | { ok: false; errores: ErroresEquipo } {
+  const nombre = leerTexto(formData, "nombre").replace(/\s+/g, " ");
+  const dni = leerTexto(formData, "jugadorDni");
+  const telefono = leerTexto(formData, "telefono");
+  const categoria = leerTexto(formData, "categoria");
+  const errores: ErroresEquipo = {};
+
+  if (nombre.length < 3) errores.nombre = "Ingresá tu nombre y apellido.";
+  else if (nombre.length > 80) errores.nombre = "El nombre es muy largo (máximo 80 letras).";
+  if (!/^\d{8}$/.test(dni)) errores.jugadores = "Ingresá el DNI: 8 números, sin puntos.";
+  if (!telefono) errores.telefono = "Ingresá un teléfono de contacto.";
+  else if (!telefonoValido(telefono)) errores.telefono = "Ingresá un teléfono válido (con código de área).";
+  if (!categoria) errores.categoria = "Indicá la categoría.";
+  else if (categoria.length > 40) errores.categoria = "La categoría es muy larga (máximo 40 letras).";
+
+  if (Object.keys(errores).length > 0) return { ok: false, errores };
+  return { ok: true, datos: { nombre, telefono, categoria, jugadores: [{ dni, nombre }] } };
 }
 
 export function validarEquipo(formData: FormData):

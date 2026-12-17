@@ -724,3 +724,67 @@ pública) y `inscribirEquipo` / `evaluarInscripcion` en `lib/torneos/servicio.ts
 rechazo, DNI repetido, inscripción cerrada, fecha pasada, fixture sin publicar), la prueba de
 torneos de la Etapa 2 sin fallas, y el formulario público probado en el navegador con vista de
 celular. Los datos de prueba se borraron.
+
+### Mejora — Precios editables, torneo Americano y vista de celular
+
+**1. Precios de los turnos.** Nueva sección **Precios** en el panel (`/admin/precios`): un
+precio por cancha, que se aplica a las **reservas nuevas**.
+
+- Cada turno guarda el precio con el que se reservó (columna `turnos.precio`).
+- Si después cambia el precio de la cancha, los turnos ya reservados mantienen el suyo:
+  el ingreso, los mails y los recordatorios usan ese precio.
+- Archivos: `lib/turnos/precios.ts` (acción) y `app/admin/(panel)/precios/page.tsx`.
+- La migración se hizo en dos pasos porque la base es la misma para local y producción:
+  - `0005` agrega la columna (opcional) y copia el precio actual a los turnos existentes.
+  - `0006` la vuelve obligatoria. Se aplica al publicar, cuando el sitio ya guarda el precio.
+
+**2. Formato Americano (8 jugadores).** Al crear un torneo se elige el **tipo**: "Por equipos"
+(eliminación o grupos, como antes) o "Americano".
+
+- **Inscripción individual:** nombre, DNI, teléfono y categoría, desde la web o el panel.
+  - Cada jugador se guarda como un equipo de un solo jugador, así se reusa todo el flujo de
+    inscripción y aprobación.
+  - El cupo es de 8: no se acepta ni se anota un noveno.
+  - El tipo de torneo no se puede cambiar una vez que hay inscriptos.
+  - El americano se juega solo en la cancha de pádel.
+- **Fixture:** 7 rondas de 2 partidos (14 en total), pareja contra pareja.
+  - Los lugares se sortean y las rondas salen de una tabla fija (`RONDAS_AMERICANO` en
+    `lib/torneos/fixture.ts`).
+  - Cada jugador forma pareja una vez con cada uno de los otros 7.
+  - Cada jugador se enfrenta exactamente 2 veces con cada uno de los otros 7.
+  - Hay una sola cancha de pádel, así que los 2 partidos de cada ronda se juegan uno después
+    del otro: los 14 partidos se programan en 14 horarios.
+- **Resultados:** el admin carga los games de cada pareja. No hay empates.
+- **Tabla de posiciones:**
+  - Se ordena por partidos ganados.
+  - Si hay empate, desempata la diferencia de games y después los games a favor.
+  - El campeón es el primero de la tabla. Si quedan empatados en todo, no se nombra campeón.
+  - El torneo se finaliza solo cuando tiene los 14 resultados.
+- **Base de datos:** migración `0007`.
+  - Se agregan las columnas `companero1_id`, `companero2_id`, `games1` y `games2` en
+    `partidos`, y el valor `americano` en formato y fase.
+  - Son columnas opcionales, así que los torneos anteriores no cambian.
+
+**3. Vista de celular.** Se revisaron las páginas a 375 px de ancho.
+
+- **Encabezado público:** el menú pasa a una segunda fila.
+- **Reservas:** la tira de días ya no ensancha la página.
+- **Panel:** el menú pasa a dos renglones en el celular, así se ven todas las secciones.
+- **Americano en el panel:** el formulario de games deja los campos chicos y el nombre de la pareja a la vista.
+- **Fixture:**
+  - Las tablas se desplazan de costado si no entran.
+  - Las rondas de eliminación se deslizan con "snap".
+  - Los nombres largos bajan de línea.
+
+**Verificación:**
+
+- 31 comprobaciones automáticas contra la base real:
+  - Tabla de rondas: parejas y rivales.
+  - Inscripción individual y cupo de 8.
+  - Fixture de 14 partidos con sus horarios.
+  - Carga de games, tabla y finalización.
+  - El precio que guarda un turno, y que se mantiene al cambiar el precio de la cancha.
+- Las pruebas anteriores de torneos e inscripción, sin fallas.
+- Las páginas públicas y las del panel, vistas en el navegador en tamaño celular, con un resultado cargado desde el panel.
+- Arreglo de paso: una dirección inválida como `/admin/torneos/abc` ahora muestra "no encontrado" en vez de un error.
+- Los datos de prueba se borraron.

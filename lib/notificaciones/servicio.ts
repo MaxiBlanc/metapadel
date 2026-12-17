@@ -189,7 +189,7 @@ async function procesar(n: Notificacion): Promise<"enviado" | "fallido" | "omiti
 
 async function datosDelTurno(turnoId: number): Promise<DatosTurnoMail | undefined> {
   const [fila] = await db
-    .select({ turno: turnos, tipoCancha: canchas.tipoCancha, precio: canchas.precioTurno, cliente: usuarios })
+    .select({ turno: turnos, tipoCancha: canchas.tipoCancha, cliente: usuarios })
     .from(turnos)
     .innerJoin(canchas, eq(canchas.id, turnos.canchaId))
     .innerJoin(usuarios, eq(usuarios.id, turnos.usuarioId))
@@ -200,7 +200,7 @@ async function datosDelTurno(turnoId: number): Promise<DatosTurnoMail | undefine
     fecha: fila.turno.fechaTurno,
     inicio: normalizarHora(fila.turno.horaInicio),
     fin: normalizarHora(fila.turno.horaFin),
-    precio: fila.precio,
+    precio: fila.turno.precio,
     cliente: { nombre: fila.cliente.nombre, telefono: fila.cliente.telefono, gmail: fila.cliente.gmail ?? "" },
   };
 }

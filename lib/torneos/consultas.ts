@@ -9,6 +9,7 @@ import {
   inscripciones,
   jugadores,
   partidos,
+  type FasePartido,
   type TipoCancha,
   torneos,
 } from "@/lib/db/schema";
@@ -24,12 +25,17 @@ export type PartidoVista = {
   id: number;
   numero: number;
   etiqueta: string;
-  fase: "grupos" | "eliminacion";
+  fase: FasePartido;
   grupo: string | null;
   ronda: number | null;
   posicion: number | null;
   equipo1: EquipoResumen | null;
   equipo2: EquipoResumen | null;
+  /** Solo en el americano: el compañero de cada lado. */
+  companero1: EquipoResumen | null;
+  companero2: EquipoResumen | null;
+  games1: number | null;
+  games2: number | null;
   fecha: string | null;
   hora: string | null;
   resultado: string | null;
@@ -91,7 +97,7 @@ export async function obtenerPartidos(torneoId: number): Promise<PartidoVista[]>
     .where(eq(partidos.torneoId, torneoId))
     .orderBy(asc(partidos.numero));
 
-  const ids = [...new Set(filas.flatMap((p) => [p.equipo1Id, p.equipo2Id]).filter((x) => x !== null))];
+  const ids = [...new Set(filas.flatMap((p) => [p.equipo1Id, p.equipo2Id, p.companero1Id, p.companero2Id]).filter((x) => x !== null))];
   const nombres = new Map(
     ids.length
       ? (await db.select({ id: equipos.id, nombre: equipos.nombreEquipo }).from(equipos).where(inArray(equipos.id, ids))).map(
@@ -112,6 +118,10 @@ export async function obtenerPartidos(torneoId: number): Promise<PartidoVista[]>
     posicion: p.posicion,
     equipo1: equipo(p.equipo1Id),
     equipo2: equipo(p.equipo2Id),
+    companero1: equipo(p.companero1Id),
+    companero2: equipo(p.companero2Id),
+    games1: p.games1,
+    games2: p.games2,
     fecha: p.fechaPartido,
     hora: p.horaPartido ? normalizarHora(p.horaPartido) : null,
     resultado: p.resultado,
@@ -166,6 +176,8 @@ async function obtenerInscripciones(torneoId: number): Promise<InscripcionVista[
 }
 
 async function obtenerTorneoConCancha(id: number) {
+  // Una dirección como /admin/torneos/abc no tiene un id válido: se trata como "no existe".
+  if (!Number.isSafeInteger(id)) return undefined;
   const [fila] = await db
     .select({ torneo: torneos, tipoCancha: canchas.tipoCancha })
     .from(torneos)

@@ -48,7 +48,9 @@ async function ListaTorneos() {
               {torneo.formato && ` · ${NOMBRE_FORMATO[torneo.formato]}`}
             </p>
             <p className="mt-4 text-sm font-medium text-royal-600 group-hover:underline">{torneo.estado === "inscripcion_abierta"
-                ? "Inscribir equipo →"
+                ? torneo.formato === "americano"
+                  ? "Inscribirme →"
+                  : "Inscribir equipo →"
                 : ESTADOS_CON_FIXTURE_PUBLICO.includes(torneo.estado)
                   ? "Ver fixture →"
                   : "Ver torneo →"}</p>

@@ -4,6 +4,7 @@ import type { EstadoInscripcion, EstadoTorneo, FormatoTorneo } from "@/lib/db/sc
 export const NOMBRE_FORMATO: Record<FormatoTorneo, string> = {
   eliminacion_directa: "Eliminación directa",
   grupos_eliminacion: "Grupos + eliminación",
+  americano: "Americano (8 jugadores)",
 };
 
 export const NOMBRE_ESTADO_TORNEO: Record<EstadoTorneo, string> = {
@@ -25,6 +26,11 @@ export const ESTADOS_CON_FIXTURE_PUBLICO: EstadoTorneo[] = ["publicado", "finali
 
 /** Estados en los que todavía se pueden cambiar los datos y el formato del torneo. */
 export const ESTADOS_ANTES_DEL_FIXTURE: EstadoTorneo[] = ["inscripcion_abierta", "inscripcion_cerrada"];
+
+/** ¿Se anotan jugadores sueltos (americano) en vez de equipos? */
+export function esIndividual(torneo: { formato: FormatoTorneo | null }): boolean {
+  return torneo.formato === "americano";
+}
 
 export const MIN_JUGADORES_POR_EQUIPO = 2;
 export const MAX_JUGADORES_POR_EQUIPO = 12;

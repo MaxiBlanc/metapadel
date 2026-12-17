@@ -6,11 +6,11 @@ import { FormularioEquipo } from "@/components/admin/formulario-equipo";
 import { EncabezadoPublico, PiePublico } from "@/components/publico/encabezado";
 import { Aviso, BotonLink, Tarjeta, Titulo } from "@/components/ui";
 import { solicitarInscripcion } from "@/lib/torneos/acciones-publicas";
-import { recibeSolicitudes } from "@/lib/torneos/config";
+import { esIndividual, recibeSolicitudes } from "@/lib/torneos/config";
 import { obtenerTorneoPublico } from "@/lib/torneos/consultas";
 import { fechaLarga, hoy } from "@/lib/turnos/horarios";
 
-export const metadata: Metadata = { title: "Inscribir equipo — Meta Padel" };
+export const metadata: Metadata = { title: "Inscripción — Meta Padel" };
 
 /** Solicitud de inscripción a un torneo desde la web (el admin la aprueba o rechaza). */
 export default function InscribirPublicoPage({ params }: PageProps<"/torneos/[id]/inscribir">) {
@@ -37,10 +37,17 @@ async function Solicitud({ params }: { params: Promise<{ id: string }> }) {
 
   return (
     <>
-      <Titulo subtitulo={`${torneo.nombreTorneo} · ${fechaLarga(torneo.fechaTorneo)}`}>Inscribir equipo</Titulo>
+      <Titulo subtitulo={`${torneo.nombreTorneo} · ${fechaLarga(torneo.fechaTorneo)}`}>
+        {esIndividual(torneo) ? "Inscribirme al americano" : "Inscribir equipo"}
+      </Titulo>
       {recibeSolicitudes(torneo, hoy()) ? (
         <Tarjeta>
-          <FormularioEquipo accion={solicitarInscripcion.bind(null, torneo.id)} urlVolver={volver} esSolicitud />
+          <FormularioEquipo
+            accion={solicitarInscripcion.bind(null, torneo.id)}
+            urlVolver={volver}
+            esSolicitud
+            individual={esIndividual(torneo)}
+          />
         </Tarjeta>
       ) : (
         <div className="space-y-4">

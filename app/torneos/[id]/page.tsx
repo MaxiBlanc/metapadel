@@ -7,8 +7,9 @@ import { EncabezadoPublico, PiePublico } from "@/components/publico/encabezado";
 import { EtiquetaEstado } from "@/components/torneos/etiqueta-estado";
 import { VistaFixture } from "@/components/torneos/vista-fixture";
 import { BotonLink, Tarjeta, Titulo } from "@/components/ui";
-import { NOMBRE_FORMATO } from "@/lib/torneos/config";
-import { obtenerTorneoPublico } from "@/lib/torneos/consultas";
+import { esIndividual, NOMBRE_FORMATO } from "@/lib/torneos/config";
+import { obtenerTorneoPublico, type PartidoVista } from "@/lib/torneos/consultas";
+import { empatadosEnTabla, tablaAmericano } from "@/lib/torneos/fixture";
 import { NOMBRE_CANCHA } from "@/lib/turnos/config";
 import { fechaLarga } from "@/lib/turnos/horarios";
 
@@ -38,9 +39,8 @@ async function DetalleTorneo({ params }: { params: Promise<{ id: string }> }) {
   const datos = await obtenerTorneoPublico(Number(id));
   if (!datos) notFound();
   const { torneo, tipoCancha, partidos, fixturePublicado, equiposAceptados } = datos;
-  const campeon = torneo.estado === "finalizado" ? partidos.find((p) => p.etiqueta === "Final") : undefined;
-  const nombreCampeon =
-    campeon && [campeon.equipo1, campeon.equipo2].find((e) => e && e.id === campeon.ganadorId)?.nombre;
+  const nombreCampeon = torneo.estado === "finalizado" ? campeonDe(partidos) : undefined;
+  const individual = esIndividual(torneo);
 
   return (
     <div className="space-y-6">
@@ -64,10 +64,14 @@ async function DetalleTorneo({ params }: { params: Promise<{ id: string }> }) {
         <Tarjeta className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <p className="font-display text-lg font-bold text-navy-900">¡La inscripción está abierta!</p>
-            <p className="text-sm text-navy-700/70">Enviá la solicitud de tu equipo y el complejo la confirma.</p>
+            <p className="text-sm text-navy-700/70">
+              {individual
+                ? "Es un americano: te anotás solo y vas rotando de pareja. Son 8 lugares."
+                : "Enviá la solicitud de tu equipo y el complejo la confirma."}
+            </p>
           </div>
           <BotonLink href={`/torneos/${torneo.id}/inscribir`} variante="acento">
-            Inscribir equipo
+            {individual ? "Inscribirme" : "Inscribir equipo"}
           </BotonLink>
         </Tarjeta>
       )}
@@ -78,10 +82,11 @@ async function DetalleTorneo({ params }: { params: Promise<{ id: string }> }) {
       ) : (
         <Tarjeta>
           <h2 className="mb-3 font-display text-lg font-bold text-navy-900">
-            Equipos confirmados ({equiposAceptados.length})
+            {individual ? "Jugadores" : "Equipos"} confirmados ({equiposAceptados.length}
+            {individual && " de 8"})
           </h2>
           {equiposAceptados.length === 0 ? (
-            <p className="text-sm text-navy-700/60">Todavía no hay equipos confirmados.</p>
+            <p className="text-sm text-navy-700/60">Todavía no hay {individual ? "jugadores" : "equipos"} confirmados.</p>
           ) : (
             <ul className="grid gap-2 sm:grid-cols-2">
               {equiposAceptados.map((e) => (
@@ -96,4 +101,28 @@ async function DetalleTorneo({ params }: { params: Promise<{ id: string }> }) {
       )}
     </div>
   );
+}
+
+/** Campeón: el ganador de la final, o en el americano el primero de la tabla (si no hay empate). */
+function campeonDe(partidos: PartidoVista[]): string | undefined {
+  if (partidos.some((p) => p.fase === "americano")) {
+    const nombres = new Map(
+      partidos.flatMap((p) => [p.equipo1, p.companero1, p.equipo2, p.companero2]).filter((j) => j !== null).map((j) => [j.id, j.nombre]),
+    );
+    const tabla = tablaAmericano(
+      [...nombres.keys()],
+      partidos.map((p) => ({
+        equipo1Id: p.equipo1?.id ?? null,
+        companero1Id: p.companero1?.id ?? null,
+        equipo2Id: p.equipo2?.id ?? null,
+        companero2Id: p.companero2?.id ?? null,
+        games1: p.games1,
+        games2: p.games2,
+      })),
+    );
+    if (tabla.length === 0 || (tabla.length > 1 && empatadosEnTabla(tabla[0], tabla[1]))) return undefined;
+    return nombres.get(tabla[0].jugadorId);
+  }
+  const final = partidos.find((p) => p.etiqueta === "Final");
+  return final ? [final.equipo1, final.equipo2].find((e) => e && e.id === final.ganadorId)?.nombre : undefined;
 }

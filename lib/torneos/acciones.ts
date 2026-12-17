@@ -11,7 +11,7 @@ import * as servicio from "./servicio";
 import {
   type ErroresEquipo,
   type ErroresTorneo,
-  validarEquipo,
+  validarInscripcion,
   validarTorneo,
   valoresEquipo,
 } from "./validacion";
@@ -40,7 +40,7 @@ export type EstadoFormularioTorneo =
 
 function valoresTorneo(formData: FormData) {
   return Object.fromEntries(
-    ["nombre", "fecha", "canchaId", "cantidadPrevista"].map((c) => [c, leerTexto(formData, c)]),
+    ["tipo", "nombre", "fecha", "canchaId", "cantidadPrevista"].map((c) => [c, leerTexto(formData, c)]),
   );
 }
 
@@ -105,7 +105,7 @@ export async function inscribirEquipoAccion(
 ): Promise<EstadoFormularioEquipo> {
   await requireAdmin();
   const valores = valoresEquipo(formData);
-  const validacion = validarEquipo(formData);
+  const validacion = validarInscripcion(formData);
   if (!validacion.ok) return { errores: validacion.errores, valores };
   try {
     await servicio.inscribirEquipo(torneoId, validacion.datos, "admin");
@@ -200,6 +200,17 @@ export async function cargarResultadoAccion(partidoId: number, _prev: EstadoAcci
   const ganador = ganadorTexto === "empate" ? "empate" : Number(ganadorTexto);
   return ejecutar(
     () => servicio.cargarResultado(partidoId, leerTexto(formData, "resultado"), ganador),
+    "Resultado guardado.",
+  );
+}
+
+/** Americano: los games de cada pareja. */
+export async function cargarResultadoAmericanoAccion(partidoId: number, _prev: EstadoAccion, formData: FormData) {
+  const games1 = leerTexto(formData, "games1");
+  const games2 = leerTexto(formData, "games2");
+  if (!games1 || !games2) return { error: "Completá los games de las dos parejas." };
+  return ejecutar(
+    () => servicio.cargarResultadoAmericano(partidoId, Number(games1), Number(games2)),
     "Resultado guardado.",
   );
 }

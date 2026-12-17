@@ -6,6 +6,9 @@
  *  - grupos_eliminacion:  fase de grupos (todos contra todos dentro de cada grupo) y después
  *                         un cuadro de eliminación con los que clasifican de cada grupo.
  *
+ *  - americano:          8 jugadores individuales, 7 rondas de 2 partidos (14 en total). Cada
+ *                         jugador forma pareja una vez con cada uno de los otros 7.
+ *
  * CUADRO DE ELIMINACIÓN
  * Con N participantes se arma un cuadro del tamaño de la potencia de 2 siguiente (P).
  * Si N no es potencia de 2, sobran P − N lugares: esos son "pases libres" (el equipo pasa
@@ -21,6 +24,9 @@ export type PartidoPlanificado = {
   posicion: number | null;
   equipo1Id: number | null;
   equipo2Id: number | null;
+  /** Solo en el formato americano: el compañero de cada lado. */
+  companero1Id?: number | null;
+  companero2Id?: number | null;
 };
 
 /** Lugar de un equipo dentro del cuadro: partido (ronda + posición) y lado (1 o 2). */
@@ -86,6 +92,9 @@ export function etiquetasDePartidos(
   const totalPorRonda = Map.groupBy(eliminacion, (p) => p.ronda!);
 
   for (const p of partidos.filter((x) => x.fase === "grupos")) etiquetas.set(p.id, `Grupo ${p.grupo}`);
+  for (const p of partidos.filter((x) => x.fase === "americano")) {
+    etiquetas.set(p.id, `Ronda ${p.ronda} · Partido ${p.posicion}`);
+  }
   for (const [ronda, lista] of totalPorRonda) {
     const nombre = nombreRonda(ronda, totalRondas);
     lista.forEach((p, i) => etiquetas.set(p.id, lista.length > 1 ? `${nombre} ${i + 1}` : nombre));
@@ -193,6 +202,86 @@ export function todosContraTodos(equipos: number[]): [number, number][][] {
 }
 
 // ---------------------------------------------------------------------------
+// Formato americano
+// ---------------------------------------------------------------------------
+
+export const JUGADORES_AMERICANO = 8;
+
+type Pareja = [number, number];
+
+/**
+ * Rondas del americano: en cada una, 2 partidos de pareja contra pareja. Los números son
+ * los lugares 1 a 8 (a cada jugador le toca un lugar por sorteo). Con esta tabla:
+ *  - cada jugador forma pareja exactamente una vez con cada uno de los otros 7, y
+ *  - se enfrenta exactamente 2 veces con cada uno de los otros 7 (14 rivales en total).
+ * La comprobación automática está en las pruebas del formato.
+ */
+export const RONDAS_AMERICANO: [Pareja, Pareja][][] = [
+  [[[1, 2], [3, 4]], [[5, 6], [7, 8]]],
+  [[[1, 3], [5, 7]], [[2, 4], [6, 8]]],
+  [[[1, 4], [5, 8]], [[2, 3], [6, 7]]],
+  [[[1, 5], [2, 6]], [[3, 7], [4, 8]]],
+  [[[1, 6], [3, 8]], [[2, 5], [4, 7]]],
+  [[[1, 7], [4, 6]], [[2, 8], [3, 5]]],
+  [[[1, 8], [2, 7]], [[3, 6], [4, 5]]],
+];
+
+export type FilaAmericano = {
+  jugadorId: number;
+  jugados: number;
+  ganados: number;
+  perdidos: number;
+  gamesAFavor: number;
+  gamesEnContra: number;
+};
+
+type PartidoAmericano = {
+  equipo1Id: number | null;
+  companero1Id: number | null;
+  equipo2Id: number | null;
+  companero2Id: number | null;
+  games1: number | null;
+  games2: number | null;
+};
+
+/**
+ * Tabla del americano: cada jugador suma los partidos que ganó su pareja. Si empatan en
+ * partidos ganados, desempata la diferencia de games y después los games a favor.
+ */
+export function tablaAmericano(jugadores: number[], partidos: PartidoAmericano[]): FilaAmericano[] {
+  const filas = new Map<number, FilaAmericano>(
+    jugadores.map((id) => [id, { jugadorId: id, jugados: 0, ganados: 0, perdidos: 0, gamesAFavor: 0, gamesEnContra: 0 }]),
+  );
+  for (const p of partidos) {
+    if (p.games1 === null || p.games2 === null) continue;
+    const lados = [
+      { ids: [p.equipo1Id, p.companero1Id], propios: p.games1, ajenos: p.games2 },
+      { ids: [p.equipo2Id, p.companero2Id], propios: p.games2, ajenos: p.games1 },
+    ];
+    for (const lado of lados) {
+      for (const id of lado.ids) {
+        const fila = id === null ? undefined : filas.get(id);
+        if (!fila) continue;
+        fila.jugados++;
+        if (lado.propios > lado.ajenos) fila.ganados++;
+        else fila.perdidos++;
+        fila.gamesAFavor += lado.propios;
+        fila.gamesEnContra += lado.ajenos;
+      }
+    }
+  }
+  const diferencia = (f: FilaAmericano) => f.gamesAFavor - f.gamesEnContra;
+  return [...filas.values()].sort(
+    (a, b) => b.ganados - a.ganados || diferencia(b) - diferencia(a) || b.gamesAFavor - a.gamesAFavor,
+  );
+}
+
+/** ¿Empatan en todos los criterios de la tabla? (para no nombrar un campeón si hay empate) */
+export function empatadosEnTabla(a: FilaAmericano, b: FilaAmericano): boolean {
+  return a.ganados === b.ganados && a.gamesAFavor === b.gamesAFavor && a.gamesEnContra === b.gamesEnContra;
+}
+
+// ---------------------------------------------------------------------------
 // Validación de la configuración y plan completo
 // ---------------------------------------------------------------------------
 
@@ -204,6 +293,11 @@ export type ConfigFormato = {
 
 /** Devuelve un mensaje de error si la configuración no sirve para esa cantidad de equipos. */
 export function validarConfig(config: ConfigFormato, cantidadEquipos: number): string | null {
+  if (config.formato === "americano") {
+    return cantidadEquipos === JUGADORES_AMERICANO
+      ? null
+      : `El formato americano se juega con exactamente ${JUGADORES_AMERICANO} jugadores aceptados (hay ${cantidadEquipos}).`;
+  }
   if (cantidadEquipos < 2) return "Se necesitan al menos 2 equipos aceptados para armar el fixture.";
   if (config.formato === "eliminacion_directa") return null;
 
@@ -224,6 +318,7 @@ export function validarConfig(config: ConfigFormato, cantidadEquipos: number): s
 /** Cantidad total de partidos que tendrá el torneo. */
 export function contarPartidos(config: ConfigFormato, cantidadEquipos: number): number {
   if (config.formato === "eliminacion_directa") return cantidadEquipos - 1;
+  if (config.formato === "americano") return RONDAS_AMERICANO.length * 2;
   const grupos = repartirEnGrupos(
     Array.from({ length: cantidadEquipos }, (_, i) => i),
     config.cantidadGrupos!,
@@ -247,7 +342,24 @@ export function planificarFixture(
   const sorteados = sortear(equiposAceptados, azar);
   const plan: Omit<PartidoPlanificado, "numero">[] = [];
 
-  if (config.formato === "eliminacion_directa") {
+  if (config.formato === "americano") {
+    // Los jugadores sorteados ocupan los lugares 1 a 8 de la tabla de rondas.
+    const jugador = (lugar: number) => sorteados[lugar - 1];
+    RONDAS_AMERICANO.forEach((ronda, r) =>
+      ronda.forEach(([[a, b], [c, d]], i) =>
+        plan.push({
+          fase: "americano",
+          grupo: null,
+          ronda: r + 1,
+          posicion: i + 1,
+          equipo1Id: jugador(a),
+          companero1Id: jugador(b),
+          equipo2Id: jugador(c),
+          companero2Id: jugador(d),
+        }),
+      ),
+    );
+  } else if (config.formato === "eliminacion_directa") {
     const cuadro = armarCuadro(sorteados.length);
     for (const p of partidosDeEliminacion(cuadro, sorteados)) {
       plan.push({ fase: "eliminacion", grupo: null, ...p });

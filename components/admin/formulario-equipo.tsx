@@ -19,10 +19,13 @@ export function FormularioEquipo({
   accion,
   urlVolver,
   esSolicitud = false,
+  individual = false,
 }: {
   accion: Accion;
   urlVolver: string;
   esSolicitud?: boolean;
+  /** Americano: se anota un jugador solo (nombre, DNI, teléfono y categoría). */
+  individual?: boolean;
 }) {
   const [estado, ejecutar, enviando] = useActionState(accion, undefined);
   const [filas, setFilas] = useState(() =>
@@ -38,13 +41,70 @@ export function FormularioEquipo({
     return (
       <div className="space-y-4">
         <Aviso tipo="exito">
-          <strong>¡Solicitud enviada!</strong> El complejo la va a revisar. Cuando la apruebe, tu equipo va a aparecer
-          en la lista de equipos confirmados del torneo.
+          <strong>¡Solicitud enviada!</strong> El complejo la va a revisar. Cuando la apruebe, vas a aparecer en la
+          lista de {individual ? "jugadores" : "equipos"} confirmados del torneo.
         </Aviso>
         <Link href={urlVolver} className={clasesBoton("secundario")}>
           Volver al torneo
         </Link>
       </div>
+    );
+  }
+
+  const textoBoton = enviando
+    ? "Enviando…"
+    : esSolicitud
+      ? "Enviar solicitud"
+      : individual
+        ? "Inscribir jugador"
+        : "Inscribir equipo";
+
+  if (individual) {
+    return (
+      <form action={ejecutar} className="space-y-6" noValidate>
+        <input type="hidden" name="modalidad" value="individual" />
+        <fieldset className="grid gap-4 sm:grid-cols-2">
+          <legend className="mb-3 font-display text-lg font-bold text-navy-900">Jugador</legend>
+          <Campo etiqueta="Nombre y apellido" htmlFor="nombre" error={errores.nombre}>
+            <input id="nombre" name="nombre" defaultValue={v?.nombre} aria-invalid={!!errores.nombre} className={clasesInput} />
+          </Campo>
+          <Campo etiqueta="DNI" htmlFor="jugadorDni" error={errores.jugadores} ayuda="8 números, sin puntos.">
+            <input
+              id="jugadorDni"
+              name="jugadorDni"
+              inputMode="numeric"
+              maxLength={8}
+              defaultValue={v?.jugadores[0]?.dni}
+              aria-invalid={!!errores.jugadores}
+              className={clasesInput}
+            />
+          </Campo>
+          <Campo etiqueta="Teléfono de contacto" htmlFor="telefono" error={errores.telefono}>
+            <input id="telefono" name="telefono" type="tel" defaultValue={v?.telefono} aria-invalid={!!errores.telefono} className={clasesInput} />
+          </Campo>
+          <Campo etiqueta="Categoría" htmlFor="categoria" error={errores.categoria}>
+            <input
+              id="categoria"
+              name="categoria"
+              list="categorias"
+              defaultValue={v?.categoria}
+              placeholder="Ej. 6ta, Libre, Mixto"
+              aria-invalid={!!errores.categoria}
+              className={clasesInput}
+            />
+            <ListaCategorias />
+          </Campo>
+        </fieldset>
+        {estado?.error && <Aviso>{estado.error}</Aviso>}
+        <div className="flex flex-wrap gap-3">
+          <Boton type="submit" disabled={enviando}>
+            {textoBoton}
+          </Boton>
+          <Link href={urlVolver} className={clasesBoton("secundario")}>
+            Volver
+          </Link>
+        </div>
+      </form>
     );
   }
 
@@ -75,11 +135,7 @@ export function FormularioEquipo({
             aria-invalid={!!errores.categoria}
             className={clasesInput}
           />
-          <datalist id="categorias">
-            {["Libre", "Mixto", "Damas", "Caballeros", "4ta", "5ta", "6ta", "7ma"].map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
+          <ListaCategorias />
         </Campo>
       </fieldset>
 
@@ -133,12 +189,22 @@ export function FormularioEquipo({
 
       <div className="flex flex-wrap gap-3">
         <Boton type="submit" disabled={enviando}>
-          {enviando ? "Enviando…" : esSolicitud ? "Enviar solicitud" : "Inscribir equipo"}
+          {textoBoton}
         </Boton>
         <Link href={urlVolver} className={clasesBoton("secundario")}>
           Volver
         </Link>
       </div>
     </form>
+  );
+}
+
+function ListaCategorias() {
+  return (
+    <datalist id="categorias">
+      {["Libre", "Mixto", "Damas", "Caballeros", "4ta", "5ta", "6ta", "7ma"].map((c) => (
+        <option key={c} value={c} />
+      ))}
+    </datalist>
   );
 }

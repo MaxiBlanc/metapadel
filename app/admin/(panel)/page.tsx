@@ -7,8 +7,9 @@ import { turnos } from "@/lib/db/schema";
 import { listarAvisosAdmin } from "@/lib/avisos/consultas";
 import { obtenerBalance } from "@/lib/finanzas/consultas";
 import { formatearMonto, mesActual, nombreMes } from "@/lib/finanzas/formato";
-import { listarBloqueosDesde } from "@/lib/turnos/consultas";
-import { fechaLarga, hoy } from "@/lib/turnos/horarios";
+import { NOMBRE_CANCHA } from "@/lib/turnos/config";
+import { listarBloqueosDesde, listarCanchas } from "@/lib/turnos/consultas";
+import { fechaLarga, formatearPrecio, hoy } from "@/lib/turnos/horarios";
 
 // Página del panel: depende de la sesión y de la fecha actual, se arma en cada pedido.
 export const instant = false;
@@ -17,7 +18,7 @@ export default async function AdminHomePage() {
   await io(); // la página depende de la fecha actual: se arma en cada pedido
   const hoyStr = hoy();
   const mes = mesActual();
-  const [[{ turnosHoy }], bloqueos, balanceMes, avisos] = await Promise.all([
+  const [[{ turnosHoy }], bloqueos, balanceMes, avisos, canchas] = await Promise.all([
     db
       .select({ turnosHoy: count() })
       .from(turnos)
@@ -25,6 +26,7 @@ export default async function AdminHomePage() {
     listarBloqueosDesde(hoyStr),
     obtenerBalance(mes),
     listarAvisosAdmin(),
+    listarCanchas(),
   ]);
 
   return (
@@ -56,6 +58,12 @@ export default async function AdminHomePage() {
           titulo="Avisos"
           dato={`${avisos.length} ${avisos.length === 1 ? "aviso publicado" : "avisos publicados"}`}
           descripcion="Publicar novedades para los clientes en la página."
+        />
+        <Acceso
+          href="/admin/precios"
+          titulo="Precios"
+          dato={canchas.map((c) => `${NOMBRE_CANCHA[c.tipoCancha]} ${formatearPrecio(c.precioTurno)}`).join(" · ")}
+          descripcion="Cambiar el precio del turno de cada cancha."
         />
       </div>
     </div>

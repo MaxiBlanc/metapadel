@@ -189,16 +189,17 @@ export async function reservarTurno(input: {
         fechaTurno: input.fecha,
         horaInicio: franja.inicio,
         horaFin: franja.fin,
+        precio: cancha.precioTurno,
         estado: true,
       })
-      .returning({ id: turnos.id })
+      .returning({ id: turnos.id, precio: turnos.precio })
       .catch(errorDobleReserva);
 
     // Ingreso automático por el valor del turno (no se cobra online: queda registrado).
     await tx.insert(movimientosFinancieros).values({
       tipo: "ingreso",
       automatico: true,
-      monto: cancha.precioTurno,
+      monto: turno.precio,
       descripcion: descripcionIngresoTurno(
         cancha.tipoCancha,
         input.fecha,
@@ -217,7 +218,7 @@ export async function reservarTurno(input: {
       fecha: input.fecha,
       inicio: franja.inicio,
       fin: franja.fin,
-      precio: cancha.precioTurno,
+      precio: turno.precio,
       cliente: input.cliente.nombre,
     };
   });

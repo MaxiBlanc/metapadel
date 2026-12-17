@@ -24,11 +24,19 @@ import { ErrorDeNegocio } from "@/lib/errores";
 import { NOMBRE_CANCHA } from "@/lib/turnos/config";
 import { buscarFranja, esFechaValida, fechaCorta, fechaLarga, hoy, yaPaso } from "@/lib/turnos/horarios";
 import { bloquearCancha, buscarConflicto } from "@/lib/turnos/servicio";
-import { ESTADOS_ANTES_DEL_FIXTURE, MAX_EQUIPOS_POR_TORNEO, NOMBRE_ESTADO_TORNEO, recibeSolicitudes } from "./config";
+import {
+  ESTADOS_ANTES_DEL_FIXTURE,
+  esIndividual,
+  MAX_EQUIPOS_POR_TORNEO,
+  MIN_JUGADORES_POR_EQUIPO,
+  NOMBRE_ESTADO_TORNEO,
+  recibeSolicitudes,
+} from "./config";
 import {
   armarCuadro,
   type ConfigFormato,
   etiquetasDePartidos,
+  JUGADORES_AMERICANO,
   planificarFixture,
   semillasDesdeGrupos,
   siguienteUbicacion,
@@ -80,7 +88,9 @@ async function cantidadPendientes(tx: Tx, torneoId: number): Promise<number> {
  */
 async function actualizarMotivos(tx: Tx, torneo: Torneo) {
   const lista = await tx.select().from(partidos).where(eq(partidos.torneoId, torneo.id));
-  const ids = [...new Set(lista.flatMap((p) => [p.equipo1Id, p.equipo2Id]).filter((x) => x !== null))];
+  const ids = [
+    ...new Set(lista.flatMap((p) => [p.equipo1Id, p.equipo2Id, p.companero1Id, p.companero2Id]).filter((x) => x !== null)),
+  ];
   const nombres = new Map(
     ids.length
       ? (await tx.select({ id: equipos.id, nombre: equipos.nombreEquipo }).from(equipos).where(inArray(equipos.id, ids))).map(
@@ -89,11 +99,14 @@ async function actualizarMotivos(tx: Tx, torneo: Torneo) {
       : [],
   );
   const etiquetas = etiquetasDePartidos(lista);
+  // En el americano cada lado es una pareja: "Ana / Beto".
+  const lado = (id: number, companero: number | null) =>
+    companero === null ? nombres.get(id) : `${nombres.get(id)} / ${nombres.get(companero)}`;
   for (const p of lista) {
     if (p.bloqueoId === null) continue;
     const motivo = `Torneo: ${torneo.nombreTorneo} - ${
       p.equipo1Id !== null && p.equipo2Id !== null
-        ? `${nombres.get(p.equipo1Id)} vs ${nombres.get(p.equipo2Id)}`
+        ? `${lado(p.equipo1Id, p.companero1Id)} vs ${lado(p.equipo2Id, p.companero2Id)}`
         : etiquetas.get(p.id)
     }`;
     await tx.update(bloqueos).set({ motivo }).where(eq(bloqueos.id, p.bloqueoId));
@@ -104,14 +117,20 @@ async function actualizarMotivos(tx: Tx, torneo: Torneo) {
 // 1. Crear y editar el torneo
 // ---------------------------------------------------------------------------
 
-async function verificarCancha(tx: Tx, canchaId: number) {
-  const [cancha] = await tx.select({ id: canchas.id }).from(canchas).where(eq(canchas.id, canchaId));
+async function verificarCancha(tx: Tx, datos: DatosTorneo) {
+  const [cancha] = await tx.select().from(canchas).where(eq(canchas.id, datos.canchaId));
   if (!cancha) throw new ErrorDeNegocio("La cancha elegida no existe.");
+  if (datos.tipo === "americano" && cancha.tipoCancha !== "padel") {
+    throw new ErrorDeNegocio("El formato americano se juega en la cancha de pádel.");
+  }
 }
+
+/** El americano tiene su formato fijo desde que se crea; los demás lo eligen después. */
+const formatoInicial = (datos: DatosTorneo): FormatoTorneo | null => (datos.tipo === "americano" ? "americano" : null);
 
 export async function crearTorneo(datos: DatosTorneo): Promise<number> {
   return enTransaccion(async (tx) => {
-    await verificarCancha(tx, datos.canchaId);
+    await verificarCancha(tx, datos);
     const [torneo] = await tx
       .insert(torneos)
       .values({
@@ -120,7 +139,7 @@ export async function crearTorneo(datos: DatosTorneo): Promise<number> {
         canchaId: datos.canchaId,
         cantidadEquiposPrevista: datos.cantidadPrevista,
         estado: "inscripcion_abierta",
-        formato: null,
+        formato: formatoInicial(datos),
       })
       .returning({ id: torneos.id });
     return torneo.id;
@@ -132,10 +151,18 @@ export async function editarTorneo(id: number, datos: DatosTorneo) {
   await enTransaccion(async (tx) => {
     const torneo = await torneoBloqueado(tx, id);
     exigirEstado(torneo, ESTADOS_ANTES_DEL_FIXTURE, "editar el torneo");
-    await verificarCancha(tx, datos.canchaId);
+    await verificarCancha(tx, datos);
+    // Pasar de equipos a americano (o al revés) solo se puede sin inscriptos:
+    // en uno se anotan equipos y en el otro jugadores sueltos.
+    const cambiaTipo = (torneo.formato === "americano") !== (datos.tipo === "americano");
+    if (cambiaTipo) {
+      const [alguno] = await tx.select({ id: inscripciones.id }).from(inscripciones).where(eq(inscripciones.torneoId, id)).limit(1);
+      if (alguno) throw new ErrorDeNegocio("No se puede cambiar el tipo de torneo porque ya hay inscriptos.");
+    }
     await tx
       .update(torneos)
       .set({
+        ...(cambiaTipo && { formato: formatoInicial(datos), cantidadGrupos: null, clasificadosPorGrupo: null }),
         nombreTorneo: datos.nombre,
         fechaTorneo: datos.fecha,
         canchaId: datos.canchaId,
@@ -153,6 +180,7 @@ export async function reprogramarCantidad(id: number, cantidad: number) {
   await enTransaccion(async (tx) => {
     const torneo = await torneoBloqueado(tx, id);
     exigirEstado(torneo, ESTADOS_ANTES_DEL_FIXTURE, "cambiar la cantidad prevista");
+    if (torneo.formato === "americano") throw new ErrorDeNegocio("El americano se juega siempre con 8 jugadores.");
     await tx.update(torneos).set({ cantidadEquiposPrevista: cantidad }).where(eq(torneos.id, id));
   });
 }
@@ -200,6 +228,18 @@ export async function inscribirEquipo(torneoId: number, datos: DatosEquipo, orig
       }
     } else {
       exigirEstado(torneo, ["inscripcion_abierta"], "inscribir equipos");
+    }
+
+    // En el americano se anota un jugador por vez; en los demás formatos, un equipo.
+    if (esIndividual(torneo) !== (datos.jugadores.length === 1)) {
+      throw new ErrorDeNegocio(
+        esIndividual(torneo)
+          ? "En este torneo se anota un jugador por vez."
+          : `Cada equipo tiene que tener al menos ${MIN_JUGADORES_POR_EQUIPO} jugadores.`,
+      );
+    }
+    if (esIndividual(torneo) && (await idsAceptados(tx, torneoId)).length >= JUGADORES_AMERICANO) {
+      throw new ErrorDeNegocio(`El cupo está completo: ya hay ${JUGADORES_AMERICANO} jugadores confirmados.`);
     }
 
     const repetido = await jugadorEnOtroEquipo(tx, torneoId, datos.jugadores.map((j) => j.dni));
@@ -256,6 +296,11 @@ export async function evaluarInscripcion(inscripcionId: number, estado: "aceptad
         throw new ErrorDeNegocio(`El jugador con DNI ${repetido.dni} ya está en este torneo con el equipo "${repetido.equipo}".`);
       }
     }
+    if (estado === "aceptada" && inscripcion.estado !== "aceptada" && torneo.formato === "americano") {
+      if ((await idsAceptados(tx, torneo.id)).length >= JUGADORES_AMERICANO) {
+        throw new ErrorDeNegocio(`Ya hay ${JUGADORES_AMERICANO} jugadores aceptados: es el cupo del americano.`);
+      }
+    }
     await tx.update(inscripciones).set({ estado }).where(eq(inscripciones.id, inscripcionId));
   });
 }
@@ -278,6 +323,9 @@ export async function definirFormato(id: number, config: ConfigFormato) {
   await enTransaccion(async (tx) => {
     const torneo = await torneoBloqueado(tx, id);
     exigirEstado(torneo, ESTADOS_ANTES_DEL_FIXTURE, "cambiar el formato");
+    if (torneo.formato === "americano" || config.formato === "americano") {
+      throw new ErrorDeNegocio("El americano se elige al crear el torneo, en \"Tipo de torneo\".");
+    }
     // Si ya se terminó de evaluar, se valida contra los equipos aceptados.
     if (torneo.estado === "inscripcion_cerrada" && (await cantidadPendientes(tx, id)) === 0) {
       const error = validarConfig(config, (await idsAceptados(tx, id)).length);
@@ -456,6 +504,7 @@ export async function cargarResultado(
     // En un torneo finalizado se permite corregir resultados (ej. un error de tipeo).
     exigirEstado(torneo, ["publicado", "finalizado"], "cargar resultados (el torneo tiene que estar publicado)");
 
+    if (partido.fase === "americano") throw new ErrorDeNegocio("En el americano se cargan los games de cada pareja.");
     if (partido.equipo1Id === null || partido.equipo2Id === null) {
       throw new ErrorDeNegocio("Todavía no se conocen los dos equipos de este partido.");
     }
@@ -505,16 +554,59 @@ export async function cargarResultado(
       .set({ resultado: resultado.trim(), ganadorId: nuevoGanador, empate: ganador === "empate" })
       .where(eq(partidos.id, partidoId));
     await actualizarMotivos(tx, torneo);
+    return finalizarSiTermino(tx, torneo.id);
+  });
+}
 
-    const sinResultado = await tx
-      .select({ id: partidos.id })
-      .from(partidos)
-      .where(and(eq(partidos.torneoId, torneo.id), isNull(partidos.resultado)));
-    if (sinResultado.length === 0) {
-      await tx.update(torneos).set({ estado: "finalizado" }).where(eq(torneos.id, torneo.id));
-      return { finalizado: true };
+/** Cuando todos los partidos tienen resultado, el torneo queda finalizado. */
+async function finalizarSiTermino(tx: Tx, torneoId: number): Promise<{ finalizado: boolean }> {
+  const sinResultado = await tx
+    .select({ id: partidos.id })
+    .from(partidos)
+    .where(and(eq(partidos.torneoId, torneoId), isNull(partidos.resultado)));
+  if (sinResultado.length > 0) return { finalizado: false };
+  await tx.update(torneos).set({ estado: "finalizado" }).where(eq(torneos.id, torneoId));
+  return { finalizado: true };
+}
+
+/** Máximo de games que se pueden cargar por pareja (evita errores de tipeo). */
+const MAX_GAMES = 30;
+
+/**
+ * Americano: carga (o corrige) los games de cada pareja. Gana la que hizo más games;
+ * no hay empates. Cuando todos los partidos tienen resultado, el torneo queda finalizado.
+ */
+export async function cargarResultadoAmericano(
+  partidoId: number,
+  games1: number,
+  games2: number,
+): Promise<{ finalizado: boolean }> {
+  for (const g of [games1, games2]) {
+    if (!Number.isInteger(g) || g < 0 || g > MAX_GAMES) {
+      throw new ErrorDeNegocio(`Los games tienen que ser números enteros entre 0 y ${MAX_GAMES}.`);
     }
-    return { finalizado: false };
+  }
+  if (games1 === games2) throw new ErrorDeNegocio("No puede haber empate: una de las parejas tiene que tener más games.");
+
+  return enTransaccion(async (tx) => {
+    const [partido] = await tx.select().from(partidos).where(eq(partidos.id, partidoId));
+    if (!partido) throw new ErrorDeNegocio("El partido no existe.");
+    if (partido.fase !== "americano") throw new ErrorDeNegocio("Este partido no es de un torneo americano.");
+    const torneo = await torneoBloqueado(tx, partido.torneoId);
+    exigirEstado(torneo, ["publicado", "finalizado"], "cargar resultados (el torneo tiene que estar publicado)");
+    if (!partido.fechaPartido) throw new ErrorDeNegocio("El partido todavía no tiene horario asignado.");
+
+    await tx
+      .update(partidos)
+      .set({
+        games1,
+        games2,
+        resultado: `${games1}-${games2}`,
+        // Se guarda el jugador "titular" del lado ganador: identifica a la pareja.
+        ganadorId: games1 > games2 ? partido.equipo1Id : partido.equipo2Id,
+      })
+      .where(eq(partidos.id, partidoId));
+    return finalizarSiTermino(tx, torneo.id);
   });
 }
 

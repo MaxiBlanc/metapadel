@@ -4,7 +4,7 @@
 import { mensajeDeError } from "@/lib/errores";
 import type { EstadoFormularioEquipo } from "./acciones";
 import { inscribirEquipo } from "./servicio";
-import { validarEquipo, valoresEquipo } from "./validacion";
+import { validarInscripcion, valoresEquipo } from "./validacion";
 
 /** Solicitud de inscripción desde la web: queda pendiente hasta que el admin la apruebe. */
 export async function solicitarInscripcion(
@@ -14,7 +14,7 @@ export async function solicitarInscripcion(
 ): Promise<EstadoFormularioEquipo> {
   const valores = valoresEquipo(formData);
   if (!Number.isInteger(torneoId)) return { error: "El torneo no existe.", valores };
-  const validacion = validarEquipo(formData);
+  const validacion = validarInscripcion(formData);
   if (!validacion.ok) return { errores: validacion.errores, valores };
   try {
     await inscribirEquipo(torneoId, validacion.datos, "publico");

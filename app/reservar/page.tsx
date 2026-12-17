@@ -73,7 +73,7 @@ async function Disponibilidad({ searchParams }: Pick<PageProps<"/reservar">, "se
 
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
-      <div className="space-y-5">
+      <div className="min-w-0 space-y-5">
         {/* Selector de cancha */}
         <div className="grid grid-cols-2 gap-2 rounded-xl bg-mist-100 p-1">
           {TIPOS_CANCHA.map((t) => (
