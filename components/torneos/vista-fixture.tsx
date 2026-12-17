@@ -167,9 +167,8 @@ function TarjetaPartido({
         <span>
           #{p.numero} · {p.etiqueta}
         </span>
-        <span title={p.fecha ? fechaLarga(p.fecha) : undefined}>
-          {p.fecha ? `${fechaCorta(p.fecha)} · ${p.hora} hs` : "Horario a confirmar"}
-        </span>
+        {/* Los partidos se juegan en orden (#1, #2...). Solo los torneos anteriores tienen horario por partido. */}
+        {p.fecha && <span title={fechaLarga(p.fecha)}>{`${fechaCorta(p.fecha)} · ${p.hora} hs`}</span>}
       </div>
       <div className="space-y-0.5 text-sm">
         {fila(p.equipo1, p.companero1, p.games1)}

@@ -37,7 +37,7 @@ type Datos = NonNullable<Awaited<ReturnType<typeof obtenerTorneoAdmin>>>;
  */
 export default async function TorneoPage({ params, searchParams }: PageProps<"/admin/torneos/[id]">) {
   const { id } = await params;
-  const { aviso, sinHorario } = await searchParams;
+  const { aviso, bloqueados } = await searchParams;
   await io(); // usa la fecha actual: se calcula en cada pedido
   const datos = await obtenerTorneoAdmin(Number(id));
   if (!datos) notFound();
@@ -72,7 +72,7 @@ export default async function TorneoPage({ params, searchParams }: PageProps<"/a
         </div>
       </div>
 
-      <AvisoDeRedireccion aviso={aviso} sinHorario={sinHorario} />
+      <AvisoDeRedireccion aviso={aviso} bloqueados={bloqueados} />
 
       {antesDelFixture && (
         <details className="rounded-2xl border border-mist-200 bg-white p-5 shadow-sm">
@@ -152,20 +152,18 @@ function Paso({ numero, titulo, children }: { numero: number; titulo: string; ch
   );
 }
 
-function AvisoDeRedireccion({ aviso, sinHorario }: { aviso?: string | string[]; sinHorario?: string | string[] }) {
+function AvisoDeRedireccion({ aviso, bloqueados }: { aviso?: string | string[]; bloqueados?: string | string[] }) {
   if (aviso === "inscripto") return <Aviso tipo="exito">Equipo inscripto. Queda pendiente de evaluación.</Aviso>;
-  if (aviso !== "fixture" && aviso !== "programados") return null;
-  const texto = aviso === "fixture" ? "Fixture generado." : "Horarios asignados.";
-  if (sinHorario === "todos" || typeof sinHorario !== "string") {
-    return <Aviso tipo="exito">{texto} Todos los partidos tienen horario.</Aviso>;
-  }
-  const numeros = sinHorario.split(",").map((n) => `#${n}`);
-  return (
+  if (aviso !== "fixture" && aviso !== "horarios") return null;
+  const n = Number(bloqueados) || 0;
+  const horarios = n === 1 ? "1 horario bloqueado" : `${n} horarios bloqueados`;
+  if (aviso === "horarios") return <Aviso tipo="exito">Listo: {horarios} más para el torneo.</Aviso>;
+  return n === 0 ? (
     <Aviso tipo="advertencia">
-      {texto} {numeros.length === 1 ? "El partido" : "Los partidos"} {numeros.join(", ")}{" "}
-      {numeros.length === 1 ? "quedó sin horario: podés programarlo" : "quedaron sin horario: podés programarlos"}{" "}
-      más abajo.
+      Fixture generado. Todavía no bloqueaste horarios de la cancha: podés hacerlo más abajo.
     </Aviso>
+  ) : (
+    <Aviso tipo="exito">Fixture generado, con {horarios} para el torneo.</Aviso>
   );
 }
 
@@ -345,16 +343,19 @@ function SeccionGenerarFixture({ datos, aceptados }: { datos: Datos; aceptados: 
       ) : (
         <div className="space-y-4">
           <p className="text-sm text-navy-800">
-            Con {aceptados} {esIndividual(torneo) ? "jugadores" : "equipos"} se juegan <strong>{contarPartidos(config, aceptados)} partidos</strong>. Marcá los
-            horarios de la cancha que quieras usar, en los días que quieras: los partidos se ubican en orden
-            cronológico y esos horarios quedan bloqueados para reservas. Si marcás menos, el resto se programa después.
+            Con {aceptados} {esIndividual(torneo) ? "jugadores" : "equipos"} se juegan{" "}
+            <strong>{contarPartidos(config, aceptados)} partidos</strong>, que se juegan en orden (#1, #2, #3…).
+          </p>
+          <p className="text-sm text-navy-800">
+            Marcá los horarios de la cancha que quieras bloquear para el torneo, los que te parezcan: no hace falta
+            uno por partido, porque un partido suele durar menos que un turno. Esos horarios no se pueden reservar.
+            Después podés sumar más o liberar los que sobren.
           </p>
           <SelectorHorarios
             accion={acciones.generarFixtureAccion.bind(null, torneo.id)}
             canchaId={torneo.canchaId}
             fechaInicial={torneo.fechaTorneo < hoy() ? hoy() : torneo.fechaTorneo}
             hoy={hoy()}
-            cantidadPartidos={contarPartidos(config, aceptados)}
             textoBoton="Generar fixture"
           />
         </div>
@@ -363,33 +364,65 @@ function SeccionGenerarFixture({ datos, aceptados }: { datos: Datos; aceptados: 
   );
 }
 
+/**
+ * Horarios de la cancha bloqueados para el torneo: se pueden liberar los que no se usen y
+ * sumar más mientras el torneo no termine.
+ */
+function SeccionHorarios({ datos }: { datos: Datos }) {
+  const { torneo, horarios } = datos;
+  const editable = torneo.estado === "fixture_generado" || torneo.estado === "publicado";
+  const ultimaFecha = horarios.at(-1)?.fecha ?? torneo.fechaTorneo;
+
+  return (
+    <Paso numero={3} titulo="Horarios de la cancha para el torneo">
+      {horarios.length === 0 ? (
+        <Aviso tipo="advertencia">Todavía no hay horarios bloqueados para el torneo.</Aviso>
+      ) : (
+        <ul className="divide-y divide-mist-100 rounded-xl border border-mist-200">
+          {horarios.map((h) => (
+            <li key={h.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
+              <span className="text-navy-900">
+                <span className="font-medium">{fechaLarga(h.fecha)}</span> · {h.inicio} a {h.fin}
+              </span>
+              {editable && !h.deUnPartido && (
+                <BotonConfirmar
+                  accion={acciones.liberarHorarioAccion.bind(null, h.id)}
+                  confirmacion={`¿Liberar el horario del ${fechaLarga(h.fecha).toLowerCase()} de ${h.inicio} a ${h.fin}?\n\nVuelve a quedar disponible para reservas.`}
+                  variante="secundario"
+                >
+                  Liberar
+                </BotonConfirmar>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {editable && (
+        <details className="mt-4">
+          <summary className="cursor-pointer text-sm font-medium text-royal-600">Bloquear más horarios</summary>
+          <div className="mt-4">
+            <SelectorHorarios
+              accion={acciones.agregarHorariosAccion.bind(null, torneo.id)}
+              canchaId={torneo.canchaId}
+              fechaInicial={[ultimaFecha, hoy()].sort().at(-1)!}
+              hoy={hoy()}
+              textoBoton="Bloquear horarios"
+            />
+          </div>
+        </details>
+      )}
+    </Paso>
+  );
+}
+
 function SeccionFixture({ datos }: { datos: Datos }) {
   const { torneo, tipoCancha, partidos, aviso } = datos;
-  const sinHorario = partidos.filter((p) => !p.fecha);
   const conResultados = torneo.estado === "publicado" || torneo.estado === "finalizado";
   const eliminacionIniciada = partidos.some((p) => p.fase === "eliminacion" && (p.equipo1 || p.equipo2));
-  const ultimaFecha = partidos.map((p) => p.fecha).filter((f) => f !== null).sort().at(-1);
 
   return (
     <>
-      {sinHorario.length > 0 && torneo.estado !== "finalizado" && (
-        <Paso numero={3} titulo="Partidos sin horario">
-          <Aviso tipo="advertencia">
-            {sinHorario.length === 1 ? "El partido" : "Los partidos"} {sinHorario.map((p) => `#${p.numero}`).join(", ")}{" "}
-            todavía no {sinHorario.length === 1 ? "tiene" : "tienen"} horario.
-          </Aviso>
-          <div className="mt-4">
-            <SelectorHorarios
-              accion={acciones.programarPartidosAccion.bind(null, torneo.id)}
-              canchaId={torneo.canchaId}
-              fechaInicial={[ultimaFecha ?? torneo.fechaTorneo, hoy()].sort().at(-1)!}
-              hoy={hoy()}
-              cantidadPartidos={sinHorario.length}
-              textoBoton="Asignar horarios"
-            />
-          </div>
-        </Paso>
-      )}
+      <SeccionHorarios datos={datos} />
 
       {torneo.estado === "fixture_generado" && (
         <Paso numero={4} titulo="Publicar">
@@ -450,7 +483,7 @@ function FormularioResultado({
   permiteEmpate: boolean;
   bloqueado: boolean;
 }) {
-  if (!p.equipo1 || !p.equipo2 || !p.fecha || bloqueado) return null;
+  if (!p.equipo1 || !p.equipo2 || bloqueado) return null;
   const opciones = [
     { valor: String(p.equipo1.id), texto: `Ganó ${p.equipo1.nombre}` },
     { valor: String(p.equipo2.id), texto: `Ganó ${p.equipo2.nombre}` },
@@ -491,7 +524,6 @@ function FormularioResultado({
 
 /** Americano: los games de cada pareja (gana la que hizo más; no hay empates). */
 function FormularioResultadoAmericano({ partido: p }: { partido: PartidoVista }) {
-  if (!p.fecha) return null;
   const pareja = (a: PartidoVista["equipo1"], b: PartidoVista["companero1"]) => `${a?.nombre} y ${b?.nombre}`;
   return (
     <details className="mt-2 border-t border-mist-200 pt-2">

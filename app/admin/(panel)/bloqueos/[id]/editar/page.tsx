@@ -20,11 +20,11 @@ export default async function EditarBloqueoPage({ params }: PageProps<"/admin/bl
   const bloqueo = await obtenerBloqueo(Number(id));
   if (!bloqueo) notFound();
 
-  if (bloqueo.partidoId !== null) {
+  if (bloqueo.partidoId !== null || bloqueo.torneoId !== null) {
     return (
       <div className="max-w-xl space-y-4">
         <Titulo>Modificar bloqueo</Titulo>
-        <Aviso tipo="info">Este bloqueo pertenece a un partido de torneo y se administra desde el torneo.</Aviso>
+        <Aviso tipo="info">Este bloqueo pertenece a un torneo y se administra desde el torneo.</Aviso>
         <BotonLink href="/admin/bloqueos" variante="secundario">
           Volver
         </BotonLink>

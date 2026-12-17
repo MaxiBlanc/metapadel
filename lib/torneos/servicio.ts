@@ -343,35 +343,24 @@ export async function definirFormato(id: number, config: ConfigFormato) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Generar el fixture y programar los partidos en horarios de cancha
+// 5. Generar el fixture y bloquear horarios de cancha para el torneo
 // ---------------------------------------------------------------------------
 
 export type Horario = { fecha: string; hora: string };
-export type ResultadoProgramacion = { programados: number; sinHorario: number[] };
+
+/** Estados en los que el admin puede sumar o liberar horarios del torneo. */
+const ESTADOS_CON_HORARIOS: EstadoTorneo[] = ["fixture_generado", "publicado"];
 
 /**
- * Ubica los partidos que todavía no tienen horario (en orden de número) en los horarios
- * elegidos (en orden cronológico), y crea un bloqueo de cancha para cada uno.
+ * Bloquea en la cancha del torneo los horarios que eligió el admin. Son independientes de
+ * los partidos: un partido suele durar menos que un turno, así que el admin bloquea los
+ * horarios que le parezcan y los partidos se juegan en orden (#1, #2, #3...).
  */
-async function asignarHorarios(tx: Tx, torneo: Torneo, horarios: Horario[]): Promise<ResultadoProgramacion> {
+async function bloquearHorarios(tx: Tx, torneo: Torneo, horarios: Horario[]): Promise<number> {
   const cancha = await bloquearCancha(tx, torneo.canchaId);
-  const pendientes = await tx
-    .select()
-    .from(partidos)
-    .where(and(eq(partidos.torneoId, torneo.id), isNull(partidos.fechaPartido)))
-    .orderBy(asc(partidos.numero));
+  const unicos = [...new Map(horarios.map((h) => [`${h.fecha} ${h.hora}`, h])).values()];
 
-  const unicos = [...new Map(horarios.map((h) => [`${h.fecha} ${h.hora}`, h])).values()].sort((a, b) =>
-    `${a.fecha} ${a.hora}`.localeCompare(`${b.fecha} ${b.hora}`),
-  );
-  if (unicos.length > pendientes.length) {
-    throw new ErrorDeNegocio(
-      `Elegiste ${unicos.length} horarios pero hay ${pendientes.length} partidos para programar.`,
-    );
-  }
-
-  for (let i = 0; i < unicos.length; i++) {
-    const { fecha, hora } = unicos[i];
+  for (const { fecha, hora } of unicos) {
     const franja = buscarFranja(cancha.tipoCancha, hora);
     if (!esFechaValida(fecha) || !franja) throw new ErrorDeNegocio(`El horario ${fecha} ${hora} no es válido.`);
     const texto = `del ${fechaCorta(fecha)} a las ${hora}`;
@@ -382,30 +371,20 @@ async function asignarHorarios(tx: Tx, torneo: Torneo, horarios: Horario[]): Pro
         `El horario ${texto} ya no está disponible (${conflicto === "turno" ? "lo reservó un cliente" : "está bloqueado"}). Elegí otro.`,
       );
     }
-
-    const partido = pendientes[i];
-    const [bloqueo] = await tx
-      .insert(bloqueos)
-      .values({
-        canchaId: cancha.id,
-        fecha,
-        horaInicio: franja.inicio,
-        horaFin: franja.fin,
-        motivo: `Torneo: ${torneo.nombreTorneo}`, // se completa abajo con actualizarMotivos
-        partidoId: partido.id,
-      })
-      .returning({ id: bloqueos.id });
-    await tx
-      .update(partidos)
-      .set({ fechaPartido: fecha, horaPartido: franja.inicio, bloqueoId: bloqueo.id })
-      .where(eq(partidos.id, partido.id));
+    await tx.insert(bloqueos).values({
+      canchaId: cancha.id,
+      fecha,
+      horaInicio: franja.inicio,
+      horaFin: franja.fin,
+      motivo: `Torneo: ${torneo.nombreTorneo}`,
+      torneoId: torneo.id,
+    });
   }
-
-  await actualizarMotivos(tx, torneo);
-  return { programados: unicos.length, sinHorario: pendientes.slice(unicos.length).map((p) => p.numero) };
+  return unicos.length;
 }
 
-export async function generarFixture(id: number, horarios: Horario[]): Promise<ResultadoProgramacion> {
+/** Genera los partidos (solo numerados, sin horario) y bloquea los horarios elegidos. */
+export async function generarFixture(id: number, horarios: Horario[]): Promise<{ bloqueados: number }> {
   return enTransaccion(async (tx) => {
     const torneo = await torneoBloqueado(tx, id);
     exigirEstado(torneo, ["inscripcion_cerrada"], "generar el fixture");
@@ -434,19 +413,32 @@ export async function generarFixture(id: number, horarios: Horario[]): Promise<R
 
     const plan = planificarFixture(config, aceptados);
     await tx.insert(partidos).values(plan.map((p) => ({ ...p, torneoId: id })));
-    const resultado = await asignarHorarios(tx, torneo, horarios);
+    const bloqueados = await bloquearHorarios(tx, torneo, horarios);
     await tx.update(torneos).set({ estado: "fixture_generado" }).where(eq(torneos.id, id));
-    return resultado;
+    return { bloqueados };
   });
 }
 
-/** Programar más adelante los partidos que quedaron sin horario. */
-export async function programarPartidos(id: number, horarios: Horario[]): Promise<ResultadoProgramacion> {
+/** Sumar más horarios bloqueados para el torneo, después de generar el fixture. */
+export async function agregarHorarios(id: number, horarios: Horario[]): Promise<{ bloqueados: number }> {
   if (horarios.length === 0) throw new ErrorDeNegocio("Elegí al menos un horario.");
   return enTransaccion(async (tx) => {
     const torneo = await torneoBloqueado(tx, id);
-    exigirEstado(torneo, ["fixture_generado", "publicado"], "programar partidos");
-    return asignarHorarios(tx, torneo, horarios);
+    exigirEstado(torneo, ESTADOS_CON_HORARIOS, "bloquear horarios");
+    return { bloqueados: await bloquearHorarios(tx, torneo, horarios) };
+  });
+}
+
+/** Liberar un horario del torneo que no se va a usar: vuelve a quedar disponible para reservas. */
+export async function liberarHorario(bloqueoId: number) {
+  await enTransaccion(async (tx) => {
+    const [bloqueo] = await tx.select().from(bloqueos).where(eq(bloqueos.id, bloqueoId));
+    if (!bloqueo || bloqueo.torneoId === null) throw new ErrorDeNegocio("El horario no existe.");
+    // Los torneos anteriores tienen un bloqueo por partido: esos quedan como están.
+    if (bloqueo.partidoId !== null) throw new ErrorDeNegocio("Este horario está asignado a un partido y no se puede liberar.");
+    const torneo = await torneoBloqueado(tx, bloqueo.torneoId);
+    exigirEstado(torneo, ESTADOS_CON_HORARIOS, "liberar horarios");
+    await tx.delete(bloqueos).where(eq(bloqueos.id, bloqueoId));
   });
 }
 
@@ -466,7 +458,7 @@ export async function publicarTorneo(id: number) {
       descripcion:
         `El ${fechaLarga(torneo.fechaTorneo).toLowerCase()} arranca el torneo "${torneo.nombreTorneo}" ` +
         `en la cancha de ${NOMBRE_CANCHA[cancha.tipoCancha].toLowerCase()}. ` +
-        `Ya está publicado el fixture con los partidos y sus horarios.`,
+        `Ya está publicado el fixture con el orden de los partidos.`,
     });
     await tx.update(torneos).set({ estado: "publicado" }).where(eq(torneos.id, id));
   });
@@ -508,7 +500,6 @@ export async function cargarResultado(
     if (partido.equipo1Id === null || partido.equipo2Id === null) {
       throw new ErrorDeNegocio("Todavía no se conocen los dos equipos de este partido.");
     }
-    if (!partido.fechaPartido) throw new ErrorDeNegocio("El partido todavía no tiene horario asignado.");
 
     const [cancha] = await tx.select().from(canchas).where(eq(canchas.id, torneo.canchaId));
     if (ganador === "empate") {
@@ -594,7 +585,6 @@ export async function cargarResultadoAmericano(
     if (partido.fase !== "americano") throw new ErrorDeNegocio("Este partido no es de un torneo americano.");
     const torneo = await torneoBloqueado(tx, partido.torneoId);
     exigirEstado(torneo, ["publicado", "finalizado"], "cargar resultados (el torneo tiene que estar publicado)");
-    if (!partido.fechaPartido) throw new ErrorDeNegocio("El partido todavía no tiene horario asignado.");
 
     await tx
       .update(partidos)

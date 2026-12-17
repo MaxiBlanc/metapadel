@@ -753,7 +753,8 @@ precio por cancha, que se aplica a las **reservas nuevas**.
   - Cada jugador forma pareja una vez con cada uno de los otros 7.
   - Cada jugador se enfrenta exactamente 2 veces con cada uno de los otros 7.
   - Hay una sola cancha de pádel, así que los 2 partidos de cada ronda se juegan uno después
-    del otro: los 14 partidos se programan en 14 horarios.
+    del otro, en orden (#1 a #14). Los horarios de la cancha los elige el admin
+    (ver "Horarios del torneo libres y partidos en orden").
 - **Resultados:** el admin carga los games de cada pareja. No hay empates.
 - **Tabla de posiciones:**
   - Se ordena por partidos ganados.
@@ -787,4 +788,42 @@ precio por cancha, que se aplica a las **reservas nuevas**.
 - Las pruebas anteriores de torneos e inscripción, sin fallas.
 - Las páginas públicas y las del panel, vistas en el navegador en tamaño celular, con un resultado cargado desde el panel.
 - Arreglo de paso: una dirección inválida como `/admin/torneos/abc` ahora muestra "no encontrado" en vez de un error.
+- Los datos de prueba se borraron.
+
+### Mejora — Horarios del torneo libres y partidos en orden
+
+Antes, al generar el fixture, cada partido ocupaba un horario de la cancha (un bloqueo por
+partido). Pero un partido suele durar menos que un turno, así que sobraban horarios
+bloqueados. Ahora:
+
+- **Al generar el fixture**, el admin marca los horarios de la cancha que quiera bloquear
+  para el torneo, los que le parezcan. No tienen que coincidir con la cantidad de partidos.
+- **Partidos:** no tienen horario. Se muestran solo con su número de orden (#1, #2, #3…) y
+  se juegan en ese orden.
+- **Después de generar el fixture**, mientras el torneo no termine, en el paso "Horarios de
+  la cancha para el torneo" se puede:
+  - **Bloquear más horarios.**
+  - **Liberar** los que no se usen, que vuelven a quedar disponibles para reservas.
+- **En la web**, la página del torneo muestra los "Días y horarios" en que se juega. Los
+  horarios seguidos del mismo día se juntan, por ejemplo "de 14:00 a 18:30 hs".
+- **Torneos anteriores:** quedan como estaban. Siguen mostrando el horario de cada partido,
+  y esos bloqueos no se pueden liberar.
+- **Bloqueos de un torneo:** no se editan ni se cancelan desde la sección Bloqueos, sino
+  desde el torneo. Si se borra el torneo, se borran sus bloqueos.
+
+**Base de datos:** migración `0008`.
+- Agrega `bloqueos.torneo_id`, opcional.
+- Asocia a su torneo los bloqueos de los torneos anteriores.
+
+**Verificación:**
+- 17 comprobaciones automáticas nuevas contra la base real:
+  - Fixture con menos horarios que partidos.
+  - Partidos sin horario.
+  - Reserva rechazada en un horario del torneo.
+  - Sumar y liberar horarios, y que no se pueda una vez finalizado.
+  - Resumen para la web.
+  - Bloqueos de torneos anteriores.
+  - Borrado del torneo.
+- Las pruebas anteriores de torneos, Americano e inscripción, adaptadas, sin fallas.
+- Las pantallas, probadas en el navegador en tamaño celular.
 - Los datos de prueba se borraron.

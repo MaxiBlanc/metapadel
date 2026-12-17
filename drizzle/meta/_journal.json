@@ -57,6 +57,13 @@
       "when": 1797539393179,
       "tag": "0007_torneo_americano",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797541724505,
+      "tag": "0008_bloqueos_del_torneo",
+      "breakpoints": true
     }
   ]
 }

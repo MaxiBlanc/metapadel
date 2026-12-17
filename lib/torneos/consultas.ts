@@ -4,6 +4,7 @@ import { and, asc, desc, eq, gte, inArray, ne, or } from "drizzle-orm";
 import { db } from "@/lib/db";
 import {
   avisos,
+  bloqueos,
   canchas,
   equipos,
   inscripciones,
@@ -186,16 +187,56 @@ async function obtenerTorneoConCancha(id: number) {
   return fila;
 }
 
+export type HorarioTorneo = { id: number; fecha: string; inicio: string; fin: string; deUnPartido: boolean };
+
+/** Horarios de cancha bloqueados para el torneo, en orden cronológico. */
+async function obtenerHorariosDelTorneo(torneoId: number): Promise<HorarioTorneo[]> {
+  const filas = await db
+    .select()
+    .from(bloqueos)
+    .where(eq(bloqueos.torneoId, torneoId))
+    .orderBy(asc(bloqueos.fecha), asc(bloqueos.horaInicio));
+  return filas.map((b) => ({
+    id: b.id,
+    fecha: b.fecha,
+    inicio: normalizarHora(b.horaInicio),
+    fin: normalizarHora(b.horaFin),
+    deUnPartido: b.partidoId !== null,
+  }));
+}
+
+/**
+ * Resumen para la web: los horarios seguidos del mismo día se juntan en una franja.
+ * Ej.: 14:00–15:30 y 15:30–17:00 → "14:00 a 17:00".
+ */
+export function resumirHorarios(lista: HorarioTorneo[]): { fecha: string; inicio: string; fin: string }[] {
+  const resumen: { fecha: string; inicio: string; fin: string }[] = [];
+  for (const h of lista) {
+    const ultimo = resumen.at(-1);
+    if (ultimo && ultimo.fecha === h.fecha && ultimo.fin === h.inicio) ultimo.fin = h.fin;
+    else resumen.push({ fecha: h.fecha, inicio: h.inicio, fin: h.fin });
+  }
+  return resumen;
+}
+
 /** Todo lo que necesita la pantalla del torneo en el panel. */
 export async function obtenerTorneoAdmin(id: number) {
   const fila = await obtenerTorneoConCancha(id);
   if (!fila) return undefined;
-  const [lista, listaPartidos, [aviso]] = await Promise.all([
+  const [lista, listaPartidos, [aviso], horarios] = await Promise.all([
     obtenerInscripciones(id),
     obtenerPartidos(id),
     db.select().from(avisos).where(eq(avisos.torneoId, id)),
+    obtenerHorariosDelTorneo(id),
   ]);
-  return { torneo: fila.torneo, tipoCancha: fila.tipoCancha as TipoCancha, inscripciones: lista, partidos: listaPartidos, aviso };
+  return {
+    torneo: fila.torneo,
+    tipoCancha: fila.tipoCancha as TipoCancha,
+    inscripciones: lista,
+    partidos: listaPartidos,
+    aviso,
+    horarios,
+  };
 }
 
 /**
@@ -211,7 +252,7 @@ export async function obtenerTorneoPublico(id: number) {
     .where(and(eq(torneos.id, id), visibleEnLaWeb()));
   if (!fila) return undefined;
   const fixturePublicado = ESTADOS_CON_FIXTURE_PUBLICO.includes(fila.torneo.estado);
-  const [listaPartidos, equiposAceptados] = await Promise.all([
+  const [listaPartidos, equiposAceptados, horarios] = await Promise.all([
     fixturePublicado ? obtenerPartidos(id) : [],
     db
       .select({ id: equipos.id, nombre: equipos.nombreEquipo })
@@ -219,6 +260,7 @@ export async function obtenerTorneoPublico(id: number) {
       .innerJoin(equipos, eq(equipos.id, inscripciones.equipoId))
       .where(and(eq(inscripciones.torneoId, id), eq(inscripciones.estado, "aceptada")))
       .orderBy(asc(equipos.nombreEquipo)),
+    fixturePublicado ? obtenerHorariosDelTorneo(id) : [],
   ]);
   return {
     torneo: fila.torneo,
@@ -226,5 +268,7 @@ export async function obtenerTorneoPublico(id: number) {
     fixturePublicado,
     partidos: listaPartidos,
     equiposAceptados,
+    /** Días y horarios en que se juega, con los horarios seguidos juntos. */
+    horarios: resumirHorarios(horarios),
   };
 }

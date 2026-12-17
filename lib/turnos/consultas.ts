@@ -90,6 +90,8 @@ export type BloqueoAgenda = {
   fin: string;
   motivo: string;
   partidoId: number | null;
+  /** Si es de un torneo, se administra desde la pantalla del torneo. */
+  torneoId: number | null;
 };
 
 export async function obtenerAgenda(desde: string, hasta: string) {
@@ -150,6 +152,7 @@ function aBloqueoAgenda(b: typeof bloqueos.$inferSelect): BloqueoAgenda {
     fin: normalizarHora(b.horaFin),
     motivo: b.motivo,
     partidoId: b.partidoId,
+    torneoId: b.torneoId,
   };
 }
 

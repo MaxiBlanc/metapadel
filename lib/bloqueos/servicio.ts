@@ -80,8 +80,8 @@ async function verificarSinTurnos(tx: Tx, d: DatosBloqueo) {
 async function bloqueoEditable(tx: Tx, id: number) {
   const [actual] = await tx.select().from(bloqueos).where(eq(bloqueos.id, id));
   if (!actual) throw new ErrorDeNegocio("El bloqueo no existe.");
-  if (actual.partidoId !== null) {
-    throw new ErrorDeNegocio("Este bloqueo pertenece a un partido de torneo y se administra desde el torneo.");
+  if (actual.partidoId !== null || actual.torneoId !== null) {
+    throw new ErrorDeNegocio("Este bloqueo pertenece a un torneo y se administra desde el torneo.");
   }
   return actual;
 }

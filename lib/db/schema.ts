@@ -158,6 +158,11 @@ export const bloqueos = pgTable(
     partidoId: integer("partido_id").references((): AnyPgColumn => partidos.id, {
       onDelete: "set null",
     }),
+    /**
+     * Horario bloqueado para un torneo (el admin elige cuántos y cuáles; no se asignan a un
+     * partido). Los torneos anteriores tienen además partidoId: un bloqueo por partido.
+     */
+    torneoId: integer("torneo_id").references((): AnyPgColumn => torneos.id, { onDelete: "cascade" }),
   },
   (t) => [
     index("bloqueos_cancha_fecha_idx").on(t.canchaId, t.fecha),

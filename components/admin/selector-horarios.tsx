@@ -7,23 +7,20 @@ import type { FranjaConEstado } from "@/lib/turnos/consultas";
 type Accion = (prev: { error?: string } | undefined, formData: FormData) => Promise<{ error?: string } | undefined>;
 
 /**
- * El admin recorre los días que quiera y marca horarios libres de la cancha del torneo
- * (igual que al cargar un turno). Al confirmar, los partidos se ubican en esos horarios
- * en orden cronológico.
+ * El admin recorre los días que quiera y marca los horarios libres de la cancha que quiere
+ * bloquear para el torneo (los que le parezcan: no tienen que ser uno por partido).
  */
 export function SelectorHorarios({
   accion,
   canchaId,
   fechaInicial,
   hoy,
-  cantidadPartidos,
   textoBoton,
 }: {
   accion: Accion;
   canchaId: number;
   fechaInicial: string;
   hoy: string;
-  cantidadPartidos: number;
   textoBoton: string;
 }) {
   const [estado, ejecutar, enviando] = useActionState(accion, undefined);
@@ -42,13 +39,10 @@ export function SelectorHorarios({
   }, [canchaId, fecha]);
 
   const franjas = horarios?.fecha === fecha ? horarios.franjas : null;
-  const completo = elegidos.length >= cantidadPartidos;
   const ordenados = [...elegidos].sort();
 
   function alternar(clave: string) {
-    setElegidos((actual) =>
-      actual.includes(clave) ? actual.filter((c) => c !== clave) : completo ? actual : [...actual, clave],
-    );
+    setElegidos((actual) => (actual.includes(clave) ? actual.filter((c) => c !== clave) : [...actual, clave]));
   }
 
   return (
@@ -81,7 +75,7 @@ export function SelectorHorarios({
                 <button
                   key={f.inicio}
                   type="button"
-                  disabled={!libre || (completo && !elegido)}
+                  disabled={!libre}
                   onClick={() => alternar(clave)}
                   aria-pressed={elegido}
                   className={`rounded-lg border px-2 py-2 text-sm transition disabled:cursor-not-allowed ${
@@ -108,7 +102,7 @@ export function SelectorHorarios({
 
       <aside className="space-y-3 rounded-2xl border border-mist-200 bg-mist-50 p-4">
         <p className="font-display text-lg font-bold text-navy-900">
-          {elegidos.length} de {cantidadPartidos} horarios
+          {elegidos.length === 1 ? "1 horario elegido" : `${elegidos.length} horarios elegidos`}
         </p>
         {ordenados.length === 0 ? (
           <p className="text-sm text-navy-700/60">Todavía no marcaste horarios.</p>
@@ -128,14 +122,6 @@ export function SelectorHorarios({
               );
             })}
           </ol>
-        )}
-        {elegidos.length < cantidadPartidos && (
-          <Aviso tipo="advertencia">
-            {cantidadPartidos - elegidos.length === 1
-              ? "1 partido va a quedar sin horario"
-              : `${cantidadPartidos - elegidos.length} partidos van a quedar sin horario`}
-            . Los podés programar más adelante.
-          </Aviso>
         )}
         {estado?.error && <Aviso>{estado.error}</Aviso>}
         <Boton type="submit" disabled={enviando} className="w-full">

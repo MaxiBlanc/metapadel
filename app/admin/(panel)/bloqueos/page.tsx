@@ -72,7 +72,7 @@ export default async function BloqueosPage({ searchParams }: PageProps<"/admin/b
                       </p>
                       <p className="text-navy-700/70">{b.motivo}</p>
                     </div>
-                    {b.partidoId === null ? (
+                    {b.partidoId === null && b.torneoId === null ? (
                       <div className="flex gap-2">
                         <BotonLink href={`/admin/bloqueos/${b.id}/editar`} variante="secundario" chico>
                           Editar

@@ -160,30 +160,30 @@ function leerHorarios(formData: FormData): servicio.Horario[] {
   });
 }
 
-function avisoProgramacion(r: servicio.ResultadoProgramacion) {
-  return r.sinHorario.length === 0 ? "todos" : r.sinHorario.join(",");
-}
-
 export async function generarFixtureAccion(torneoId: number, _prev: EstadoAccion, formData: FormData) {
   await requireAdmin();
-  let resultado: servicio.ResultadoProgramacion;
+  let resultado: { bloqueados: number };
   try {
     resultado = await servicio.generarFixture(torneoId, leerHorarios(formData));
   } catch (error) {
     return { error: mensajeDeError(error) };
   }
-  redirect(`/admin/torneos/${torneoId}?aviso=fixture&sinHorario=${avisoProgramacion(resultado)}`);
+  redirect(`/admin/torneos/${torneoId}?aviso=fixture&bloqueados=${resultado.bloqueados}`);
 }
 
-export async function programarPartidosAccion(torneoId: number, _prev: EstadoAccion, formData: FormData) {
+export async function agregarHorariosAccion(torneoId: number, _prev: EstadoAccion, formData: FormData) {
   await requireAdmin();
-  let resultado: servicio.ResultadoProgramacion;
+  let resultado: { bloqueados: number };
   try {
-    resultado = await servicio.programarPartidos(torneoId, leerHorarios(formData));
+    resultado = await servicio.agregarHorarios(torneoId, leerHorarios(formData));
   } catch (error) {
     return { error: mensajeDeError(error) };
   }
-  redirect(`/admin/torneos/${torneoId}?aviso=programados&sinHorario=${avisoProgramacion(resultado)}`);
+  redirect(`/admin/torneos/${torneoId}?aviso=horarios&bloqueados=${resultado.bloqueados}`);
+}
+
+export async function liberarHorarioAccion(bloqueoId: number, _prev: EstadoAccion, _fd: FormData) {
+  return ejecutar(() => servicio.liberarHorario(bloqueoId), "Horario liberado.");
 }
 
 export async function publicarTorneoAccion(torneoId: number, _prev: EstadoAccion, _fd: FormData) {

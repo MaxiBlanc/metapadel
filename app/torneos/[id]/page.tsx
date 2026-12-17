@@ -38,7 +38,9 @@ async function DetalleTorneo({ params }: { params: Promise<{ id: string }> }) {
   await io(); // usa la fecha actual: se calcula en cada pedido
   const datos = await obtenerTorneoPublico(Number(id));
   if (!datos) notFound();
-  const { torneo, tipoCancha, partidos, fixturePublicado, equiposAceptados } = datos;
+  const { torneo, tipoCancha, partidos, fixturePublicado, equiposAceptados, horarios } = datos;
+  // Los torneos anteriores tienen un horario por partido; los nuevos se juegan en orden.
+  const enOrden = partidos.every((p) => !p.fecha);
   const nombreCampeon = torneo.estado === "finalizado" ? campeonDe(partidos) : undefined;
   const individual = esIndividual(torneo);
 
@@ -73,6 +75,24 @@ async function DetalleTorneo({ params }: { params: Promise<{ id: string }> }) {
           <BotonLink href={`/torneos/${torneo.id}/inscribir`} variante="acento">
             {individual ? "Inscribirme" : "Inscribir equipo"}
           </BotonLink>
+        </Tarjeta>
+      )}
+      {fixturePublicado && horarios.length > 0 && (
+        <Tarjeta>
+          <h2 className="mb-3 font-display text-lg font-bold text-navy-900">Días y horarios</h2>
+          <ul className="space-y-1.5 text-sm">
+            {horarios.map((h) => (
+              <li key={`${h.fecha} ${h.inicio}`} className="flex flex-wrap justify-between gap-x-3 rounded-lg bg-mist-50 px-3 py-2">
+                <span className="font-medium text-navy-900">{fechaLarga(h.fecha)}</span>
+                <span className="text-navy-800">
+                  de {h.inicio} a {h.fin} hs
+                </span>
+              </li>
+            ))}
+          </ul>
+          {enOrden && (
+            <p className="mt-3 text-sm text-navy-700/70">Los partidos se juegan en orden: #1, #2, #3…</p>
+          )}
         </Tarjeta>
       )}
       {fixturePublicado ? (
