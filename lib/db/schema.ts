@@ -42,6 +42,7 @@ export const TIPOS_MOVIMIENTO = ["ingreso", "egreso"] as const;
 export const TIPOS_NOTIFICACION = ["nueva_reserva", "recordatorio"] as const;
 export const FORMATOS_TORNEO = ["eliminacion_directa", "grupos_eliminacion", "americano"] as const;
 export const FASES_PARTIDO = ["grupos", "eliminacion", "americano"] as const;
+export const TIPOS_FIJO = ["turno", "bloqueo"] as const;
 
 export type TipoCancha = (typeof TIPOS_CANCHA)[number];
 export type EstadoTorneo = (typeof ESTADOS_TORNEO)[number];
@@ -50,6 +51,7 @@ export type TipoMovimiento = (typeof TIPOS_MOVIMIENTO)[number];
 export type TipoNotificacion = (typeof TIPOS_NOTIFICACION)[number];
 export type FormatoTorneo = (typeof FORMATOS_TORNEO)[number];
 export type FasePartido = (typeof FASES_PARTIDO)[number];
+export type TipoFijo = (typeof TIPOS_FIJO)[number];
 
 /** Arma "columna IN ('a', 'b', ...)" para usar dentro de un CHECK. */
 const enLista = (columna: AnyPgColumn, valores: readonly string[]) =>
@@ -103,6 +105,42 @@ export const usuarios = pgTable("usuarios", {
 // Turnos
 // ---------------------------------------------------------------------------
 
+/**
+ * Turno o bloqueo fijo: se repite todas las semanas el mismo día y horario, sin fecha de fin,
+ * hasta que el admin lo elimina. Cada semana es un turno o bloqueo común (con fijoId), que el
+ * sistema va creando por adelantado (ver lib/fijos/servicio.ts).
+ */
+export const fijos = pgTable(
+  "fijos",
+  {
+    id: serial("id").primaryKey(),
+    tipo: text("tipo").$type<TipoFijo>().notNull(),
+    canchaId: integer("cancha_id")
+      .notNull()
+      .references(() => canchas.id, { onDelete: "restrict" }),
+    /** 0 = domingo, 1 = lunes, ..., 6 = sábado */
+    diaSemana: integer("dia_semana").notNull(),
+    horaInicio: time("hora_inicio").notNull(),
+    horaFin: time("hora_fin").notNull(),
+    /** Turno fijo: el cliente. */
+    usuarioId: integer("usuario_id").references(() => usuarios.id, { onDelete: "set null" }),
+    /** Bloqueo fijo: el motivo (ej. "Clase de pádel"). */
+    motivo: text("motivo"),
+    /** Primera fecha en que se aplica. */
+    desde: date("desde").notNull(),
+    /** Hasta qué fecha ya se crearon las semanas (null: todavía ninguna). */
+    generadoHasta: date("generado_hasta"),
+    /** false = eliminado por el admin: no se crean más semanas. */
+    activo: boolean("activo").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check("fijos_tipo_check", enLista(t.tipo, TIPOS_FIJO)),
+    check("fijos_dia_check", sql`${t.diaSemana} between 0 and 6`),
+    check("fijos_horario_check", sql`${t.horaFin} > ${t.horaInicio}`),
+  ],
+);
+
 export const turnos = pgTable(
   "turnos",
   {
@@ -125,6 +163,8 @@ export const turnos = pgTable(
      * corresponde cobrar el 50% (lo cobra el admin a mano, el sistema solo deja la marca).
      */
     cobroPendiente50: boolean("cobro_pendiente_50").notNull().default(false),
+    /** Si el turno lo generó un turno fijo semanal. */
+    fijoId: integer("fijo_id").references((): AnyPgColumn => fijos.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -163,6 +203,8 @@ export const bloqueos = pgTable(
      * partido). Los torneos anteriores tienen además partidoId: un bloqueo por partido.
      */
     torneoId: integer("torneo_id").references((): AnyPgColumn => torneos.id, { onDelete: "cascade" }),
+    /** Si el bloqueo lo generó un bloqueo fijo semanal. */
+    fijoId: integer("fijo_id").references((): AnyPgColumn => fijos.id, { onDelete: "set null" }),
   },
   (t) => [
     index("bloqueos_cancha_fecha_idx").on(t.canchaId, t.fecha),

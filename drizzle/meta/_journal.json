@@ -64,6 +64,13 @@
       "when": 1797541724505,
       "tag": "0008_bloqueos_del_torneo",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797544369513,
+      "tag": "0009_turnos_y_bloqueos_fijos",
+      "breakpoints": true
     }
   ]
 }

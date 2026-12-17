@@ -846,3 +846,55 @@ funciona en cualquier estado del torneo. Pide confirmación, porque no se puede 
 - Se eliminó un torneo publicado, con resultados y con bloqueos nuevos y anteriores.
 - No quedó nada de ese torneo, el horario volvió a estar libre y los demás torneos no se
   tocaron.
+
+### Mejora — Turnos y bloqueos fijos
+
+Nueva sección **Fijos** en el panel, para cargar algo que se repite todas las semanas el
+mismo día y horario, sin fecha de fin. Por ejemplo, "los martes de 11:00 a 12:30".
+
+- **Turno fijo:** un cliente que juega todas las semanas. Se elige la cancha, el día, uno de
+  los turnos de esa cancha y los datos del cliente.
+- **Bloqueo fijo:** clases u otro uso de la cancha. Se elige un horario libre, de a 30 minutos,
+  y el motivo.
+
+**Cómo funciona:**
+- Cada semana es un turno o un bloqueo común. Por eso aparece en la agenda, la web lo muestra
+  ocupado, el cliente recibe el recordatorio de siempre y cada semana se puede cancelar sola
+  desde Turnos o Bloqueos.
+- Las semanas se cargan con dos meses de anticipación, lo mismo que puede reservar un cliente
+  desde la web. El cron que manda los recordatorios (`/api/recordatorios`) va sumando las
+  semanas nuevas, así el fijo sigue para siempre.
+- **Horario ocupado:** si una semana ya hay un turno, un bloqueo o un torneo en ese horario,
+  esa semana se saltea. El panel avisa qué fechas se saltearon, y en la lista de fijos se ven
+  las semanas sin turno o sin bloqueo.
+- **Finanzas:** cada semana de un turno fijo registra su ingreso con la fecha del día que se
+  juega, no con la fecha de carga.
+- **Mails:** no se manda el aviso de "nueva reserva" por cada semana; solo el recordatorio
+  antes de cada turno.
+- **Eliminar un fijo:** se borran las semanas que todavía no pasaron. Los turnos se cancelan
+  sin cargo y se saca su ingreso. Las semanas ya jugadas quedan registradas.
+
+**Código:**
+- `lib/fijos/servicio.ts`: crear, extender (lo llama el cron) y eliminar.
+- `lib/fijos/consultas.ts`: la lista, con las próximas fechas y las semanas sin cargar.
+- `insertarTurno` en `lib/turnos/servicio.ts`: separa del alta de un turno la parte que
+  comparten la reserva común y el turno fijo.
+
+**Base de datos:** migración `0009`.
+- Tabla nueva `fijos`.
+- Columna opcional `fijo_id` en `turnos` y en `bloqueos`.
+
+**Verificación:**
+- 24 comprobaciones automáticas nuevas contra la base real:
+  - Validaciones.
+  - Semanas creadas y la ocupada salteada.
+  - Precio, ingreso en la fecha del turno y sin aviso de nueva reserva.
+  - Reserva rechazada sobre el fijo.
+  - Lista con próximas fechas y semanas sin cargar.
+  - El cron suma las semanas que faltan sin duplicar.
+  - Bloqueo fijo.
+  - Eliminar el fijo libera el horario y saca los ingresos.
+- Las pruebas anteriores, sin fallas.
+- La pantalla, probada en el navegador en tamaño celular: alta y eliminación de un bloqueo
+  fijo.
+- Los datos de prueba se borraron.

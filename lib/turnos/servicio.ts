@@ -28,11 +28,14 @@ import {
   descripcionIngresoTurno,
   diferenciaDias,
   esFechaValida,
+  type Franja,
   hoy,
   momento,
   yaPaso,
 } from "./horarios";
 import type { DatosCliente } from "./validacion";
+
+type Cancha = typeof canchas.$inferSelect;
 
 /** El ingreso que generó el sistema al reservar el turno (no los movimientos cargados a mano). */
 function ingresoAutomaticoDe(turnoId: number) {
@@ -128,7 +131,50 @@ async function verificarHorarioLibre(
 }
 
 /** Crea el cliente o, si el gmail ya existe, lo reutiliza actualizando nombre y teléfono. */
-async function guardarCliente(tx: Tx, cliente: DatosCliente): Promise<number> {
+/**
+ * Crea el turno y su ingreso automático. La usan la reserva común y los turnos fijos
+ * (estos guardan además el fijo y registran el ingreso en la fecha del turno).
+ */
+export async function insertarTurno(
+  tx: Tx,
+  d: {
+    cancha: Cancha;
+    fecha: string;
+    franja: Franja;
+    usuarioId: number;
+    nombreCliente: string;
+    fijoId?: number;
+  },
+) {
+  const [turno] = await tx
+    .insert(turnos)
+    .values({
+      canchaId: d.cancha.id,
+      usuarioId: d.usuarioId,
+      fechaTurno: d.fecha,
+      horaInicio: d.franja.inicio,
+      horaFin: d.franja.fin,
+      precio: d.cancha.precioTurno,
+      estado: true,
+      fijoId: d.fijoId,
+    })
+    .returning({ id: turnos.id, precio: turnos.precio })
+    .catch(errorDobleReserva);
+
+  // Ingreso automático por el valor del turno (no se cobra online: queda registrado).
+  await tx.insert(movimientosFinancieros).values({
+    tipo: "ingreso",
+    automatico: true,
+    monto: turno.precio,
+    descripcion: descripcionIngresoTurno(d.cancha.tipoCancha, d.fecha, d.franja.inicio, d.nombreCliente),
+    turnoId: turno.id,
+    // Un turno fijo genera muchas semanas por adelantado: cada ingreso va en el día que se juega.
+    ...(d.fijoId !== undefined && { fecha: momento(d.fecha, d.franja.inicio) }),
+  });
+  return turno;
+}
+
+export async function guardarCliente(tx: Tx, cliente: DatosCliente): Promise<number> {
   const [usuario] = await tx
     .insert(usuarios)
     .values(cliente)
@@ -181,32 +227,12 @@ export async function reservarTurno(input: {
     await verificarHorarioLibre(tx, cancha.id, input.fecha, franja.inicio, franja.fin);
     const usuarioId = await guardarCliente(tx, input.cliente);
 
-    const [turno] = await tx
-      .insert(turnos)
-      .values({
-        canchaId: cancha.id,
-        usuarioId,
-        fechaTurno: input.fecha,
-        horaInicio: franja.inicio,
-        horaFin: franja.fin,
-        precio: cancha.precioTurno,
-        estado: true,
-      })
-      .returning({ id: turnos.id, precio: turnos.precio })
-      .catch(errorDobleReserva);
-
-    // Ingreso automático por el valor del turno (no se cobra online: queda registrado).
-    await tx.insert(movimientosFinancieros).values({
-      tipo: "ingreso",
-      automatico: true,
-      monto: turno.precio,
-      descripcion: descripcionIngresoTurno(
-        cancha.tipoCancha,
-        input.fecha,
-        franja.inicio,
-        input.cliente.nombre,
-      ),
-      turnoId: turno.id,
+    const turno = await insertarTurno(tx, {
+      cancha,
+      fecha: input.fecha,
+      franja,
+      usuarioId,
+      nombreCliente: input.cliente.nombre,
     });
 
     // CU9: el aviso al admin queda registrado junto con la reserva; se envía después.

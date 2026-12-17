@@ -7,9 +7,13 @@
  *
  * Sin el token correcto responde 401 y no hace nada. Se puede llamar las veces que sea:
  * cada recordatorio se manda una sola vez (ver lib/notificaciones/servicio.ts).
+ *
+ * Antes de los mails, suma las semanas nuevas de los turnos y bloqueos fijos
+ * (lib/fijos/servicio.ts), así los turnos fijos también reciben su recordatorio.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
+import { extenderFijos } from "@/lib/fijos/servicio";
 import { procesarNotificaciones } from "@/lib/notificaciones/servicio";
 
 // Margen de tiempo para mandar los mails (Vercel corta la función si se pasa).
@@ -34,8 +38,15 @@ async function manejar(request: NextRequest) {
     return NextResponse.json({ error: "No autorizado" }, { status: 401 });
   }
   try {
+    let fijos;
+    try {
+      fijos = await extenderFijos();
+    } catch (error) {
+      // Si falla, los recordatorios se mandan igual; se reintenta en la próxima llamada.
+      console.error("[recordatorios] Error al extender los fijos:", error);
+    }
     const resumen = await procesarNotificaciones();
-    return NextResponse.json({ ok: true, ...resumen });
+    return NextResponse.json({ ok: true, ...resumen, fijos });
   } catch (error) {
     console.error("[recordatorios] Error al procesar:", error);
     return NextResponse.json({ ok: false, error: "Error al procesar los recordatorios" }, { status: 500 });
