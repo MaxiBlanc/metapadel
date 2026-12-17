@@ -827,3 +827,22 @@ bloqueados. Ahora:
 - Las pruebas anteriores de torneos, Americano e inscripción, adaptadas, sin fallas.
 - Las pantallas, probadas en el navegador en tamaño celular.
 - Los datos de prueba se borraron.
+
+### Mejora — Eliminar torneos
+
+Al final de la pantalla de cada torneo en el panel hay una sección **Eliminar torneo**, que
+funciona en cualquier estado del torneo. Pide confirmación, porque no se puede deshacer.
+
+- **Qué se borra:** el torneo, sus inscripciones (equipos y jugadores), el fixture con los
+  resultados y el aviso publicado.
+- **Horarios:** los horarios de cancha bloqueados para el torneo vuelven a quedar libres para
+  reservas.
+- **Código:** `eliminarTorneo` en `lib/torneos/servicio.ts`. Se borra el torneo y la base borra
+  en cascada lo que depende de él; después se borran sus equipos, que no se comparten con
+  otros torneos.
+- **Base de datos:** no hizo falta cambiarla.
+
+**Verificación:** 9 comprobaciones automáticas contra la base real.
+- Se eliminó un torneo publicado, con resultados y con bloqueos nuevos y anteriores.
+- No quedó nada de ese torneo, el horario volvió a estar libre y los demás torneos no se
+  tocaron.

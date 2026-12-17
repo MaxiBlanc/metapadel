@@ -125,6 +125,8 @@ export default async function TorneoPage({ params, searchParams }: PageProps<"/a
 
       {!antesDelFixture && <SeccionFixture datos={datos} />}
 
+      <ZonaEliminar torneoId={torneo.id} nombre={torneo.nombreTorneo} />
+
       {partidos.length === 0 && !evaluacionTerminada && (
         <p className="text-sm text-navy-700/60">
           El fixture se genera cuando la inscripción está cerrada y todos los equipos fueron evaluados.
@@ -617,5 +619,27 @@ function SeccionClasificados({ datos }: { datos: Datos }) {
         </FormularioAccion>
       )}
     </Paso>
+  );
+}
+
+/** Eliminar el torneo: pide confirmación porque se borra todo y no se puede deshacer. */
+function ZonaEliminar({ torneoId, nombre }: { torneoId: number; nombre: string }) {
+  return (
+    <details className="rounded-2xl border border-red-200 bg-white p-5">
+      <summary className="cursor-pointer text-sm font-medium text-red-700">Eliminar torneo</summary>
+      <p className="mt-3 text-sm text-navy-800">
+        Se borran el torneo, sus inscripciones (equipos y jugadores), el fixture con los resultados y el aviso
+        publicado. Los horarios de la cancha bloqueados para el torneo vuelven a quedar libres para reservas.{" "}
+        <strong>No se puede deshacer.</strong>
+      </p>
+      <div className="mt-3">
+        <BotonConfirmar
+          accion={acciones.eliminarTorneoAccion.bind(null, torneoId)}
+          confirmacion={`¿Eliminar el torneo "${nombre}"?\n\nSe borran sus inscripciones, el fixture, los resultados y el aviso, y se liberan sus horarios. No se puede deshacer.`}
+        >
+          Eliminar torneo
+        </BotonConfirmar>
+      </div>
+    </details>
   );
 }

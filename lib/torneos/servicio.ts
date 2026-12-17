@@ -343,6 +343,27 @@ export async function definirFormato(id: number, config: ConfigFormato) {
 }
 
 // ---------------------------------------------------------------------------
+// Eliminar
+// ---------------------------------------------------------------------------
+
+/**
+ * Elimina el torneo con todo lo suyo: inscripciones, partidos, aviso y horarios bloqueados
+ * (que vuelven a quedar libres para reservas). Los equipos y jugadores inscriptos son de
+ * este torneo solamente, así que también se borran.
+ */
+export async function eliminarTorneo(id: number) {
+  await enTransaccion(async (tx) => {
+    await torneoBloqueado(tx, id); // si no existe, avisa
+    const equiposDelTorneo = (
+      await tx.select({ id: inscripciones.equipoId }).from(inscripciones).where(eq(inscripciones.torneoId, id))
+    ).map((e) => e.id);
+    // Borrar el torneo borra en cascada inscripciones, partidos, avisos y bloqueos.
+    await tx.delete(torneos).where(eq(torneos.id, id));
+    if (equiposDelTorneo.length > 0) await tx.delete(equipos).where(inArray(equipos.id, equiposDelTorneo));
+  });
+}
+
+// ---------------------------------------------------------------------------
 // 5. Generar el fixture y bloquear horarios de cancha para el torneo
 // ---------------------------------------------------------------------------
 

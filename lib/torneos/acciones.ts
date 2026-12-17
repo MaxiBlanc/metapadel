@@ -160,6 +160,16 @@ function leerHorarios(formData: FormData): servicio.Horario[] {
   });
 }
 
+export async function eliminarTorneoAccion(torneoId: number, _prev: EstadoAccion, _fd: FormData) {
+  await requireAdmin();
+  try {
+    await servicio.eliminarTorneo(torneoId);
+  } catch (error) {
+    return { error: mensajeDeError(error) };
+  }
+  redirect("/admin/torneos?aviso=eliminado");
+}
+
 export async function generarFixtureAccion(torneoId: number, _prev: EstadoAccion, formData: FormData) {
   await requireAdmin();
   let resultado: { bloqueados: number };

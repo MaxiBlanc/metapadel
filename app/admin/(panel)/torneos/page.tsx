@@ -3,7 +3,7 @@ import { io } from "next/cache";
 import Link from "next/link";
 import { FormularioTorneo } from "@/components/admin/formulario-torneo";
 import { EtiquetaEstado } from "@/components/torneos/etiqueta-estado";
-import { Tarjeta, Titulo } from "@/components/ui";
+import { Aviso, Tarjeta, Titulo } from "@/components/ui";
 import { crearTorneoAccion } from "@/lib/torneos/acciones";
 import { NOMBRE_FORMATO } from "@/lib/torneos/config";
 import { listarTorneos } from "@/lib/torneos/consultas";
@@ -17,7 +17,8 @@ export const metadata: Metadata = { title: "Torneos — Panel Meta Padel" };
 export const instant = false;
 
 /** CU10 - Listado de torneos y alta de uno nuevo. */
-export default async function TorneosPage() {
+export default async function TorneosPage({ searchParams }: PageProps<"/admin/torneos">) {
+  const { aviso } = await searchParams;
   await io(); // usa la fecha actual: se calcula en cada pedido
   const [torneos, canchas] = await Promise.all([listarTorneos(), listarCanchas()]);
 
@@ -26,6 +27,12 @@ export default async function TorneosPage() {
       <Titulo subtitulo="Creá torneos, gestioná las inscripciones, el fixture y los resultados.">
         Torneos
       </Titulo>
+
+      {aviso === "eliminado" && (
+        <div className="mb-4">
+          <Aviso tipo="exito">Torneo eliminado.</Aviso>
+        </div>
+      )}
 
       <div className="grid items-start gap-6 lg:grid-cols-[1fr_420px]">
         <div className="space-y-3">
